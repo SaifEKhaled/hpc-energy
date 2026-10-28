@@ -1,0 +1,35 @@
+[project]
+name = "hpcenergy"
+version = "0.1.0"
+description = "Energy analytics and power prediction for HPC jobs on the PM100 (Marconi100) dataset"
+requires-python = ">=3.11"
+dependencies = [
+  "duckdb>=1.1",
+  "dbt-duckdb>=1.9",
+  "pandas>=2.2",
+  "pyarrow>=16",
+  "scikit-learn>=1.5",
+  "lightgbm>=4.3",
+  "matplotlib>=3.8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+app = ["streamlit>=1.38"]
+
+[project.scripts]
+hpcenergy = "hpcenergy.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

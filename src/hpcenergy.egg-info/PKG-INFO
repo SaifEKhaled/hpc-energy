@@ -1,0 +1,17 @@
+Metadata-Version: 2.4
+Name: hpcenergy
+Version: 0.1.0
+Summary: Energy analytics and power prediction for HPC jobs on the PM100 (Marconi100) dataset
+Requires-Python: >=3.11
+Requires-Dist: duckdb>=1.1
+Requires-Dist: dbt-duckdb>=1.9
+Requires-Dist: pandas>=2.2
+Requires-Dist: pyarrow>=16
+Requires-Dist: scikit-learn>=1.5
+Requires-Dist: lightgbm>=4.3
+Requires-Dist: matplotlib>=3.8
+Provides-Extra: dev
+Requires-Dist: pytest>=8; extra == "dev"
+Requires-Dist: ruff>=0.6; extra == "dev"
+Provides-Extra: app
+Requires-Dist: streamlit>=1.38; extra == "app"
