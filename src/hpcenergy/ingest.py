@@ -4,8 +4,14 @@ The raw file is one row per job with three list columns holding 20-second
 power samples (node, CPU, memory). That shape is awkward for anything but
 per-job aggregates, so bronze splits it into:
 
-  bronze/jobs/submit_month=YYYY-MM/*.parquet    one row per job, scalar columns
-  bronze/power/submit_month=YYYY-MM/*.parquet   one row per (job, sample)
+  bronze/jobs/submit_month=YYYY-MM/*.parquet    one row per job; CPU and memory
+                                                power stay as lists
+  bronze/power/submit_month=YYYY-MM/*.parquet   one row per (job, node-power sample)
+
+Only node power is exploded. The three lists are sampled by different sensors
+and drop samples independently: in 11.6% of jobs they have different lengths,
+so the k-th CPU sample is not the same 20 s window as the k-th node sample and
+zipping them by position would misalign them in time.
 
 Both are Hive-partitioned by submission month so downstream queries that
 filter on time only read the files they need. Nothing is cleaned here:
@@ -26,6 +32,7 @@ JOB_COLUMNS = [
     "time_limit", "priority", "num_nodes_req", "num_nodes_alloc", "num_cores_req",
     "num_cores_alloc", "num_gpus_req", "num_gpus_alloc", "mem_req", "mem_alloc",
     "num_tasks", "cores_per_task", "threads_per_core", "shared", "req_switch", "nodes",
+    "cpu_power_consumption", "mem_power_consumption",
 ]
 
 SAMPLE_SECONDS = 20
@@ -56,17 +63,13 @@ def build_bronze(raw: Path, out: Path, threads: int | None = None) -> dict[str, 
     """)
     t_jobs = time.time() - t0
 
-    # unnest() of several lists in one SELECT zips them element-wise; the
-    # three lists have the same length for every job (checked in dbt tests).
     t0 = time.time()
     con.execute(f"""
         COPY (
             SELECT job_id,
                    submit_month,
                    generate_subscripts(node_power_consumption, 1) - 1 AS sample_idx,
-                   unnest(node_power_consumption) AS node_w,
-                   unnest(cpu_power_consumption)  AS cpu_w,
-                   unnest(mem_power_consumption)  AS mem_w
+                   unnest(node_power_consumption) AS node_w
             FROM raw
         )
         TO '{out / "power"}' (FORMAT parquet, PARTITION_BY (submit_month), OVERWRITE_OR_IGNORE,
