@@ -1,0 +1,31 @@
+version: 2
+
+models:
+  - name: stg_jobs
+    description: One row per job, typed and renamed. Times are UTC.
+    columns:
+      - name: job_id
+        tests: [unique, not_null]
+      - name: user_id
+        tests: [not_null]
+      - name: job_state
+        tests:
+          - accepted_values:
+              arguments:
+                values: [COMPLETED, FAILED, CANCELLED, TIMEOUT, OUT_OF_MEMORY, NODE_FAIL]
+      - name: wait_s
+        tests:
+          - dbt_utils_free_range:
+              arguments: {min_value: 0}
+      - name: num_nodes_alloc
+        tests:
+          - dbt_utils_free_range:
+              arguments: {min_value: 1, max_value: 980}   # Marconi100 has 980 nodes
+
+  - name: stg_power_samples
+    description: One row per 20 s node-power sample of a job.
+    columns:
+      - name: node_w
+        tests: [not_null]
+      - name: sample_time
+        tests: [not_null]

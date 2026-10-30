@@ -1,0 +1,10 @@
+hpcenergy:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('HPCENERGY_DB', '../data/warehouse.duckdb') }}"
+      threads: 8
+      settings:
+        preserve_insertion_order: false
+        memory_limit: "{{ env_var('HPCENERGY_MEM', '6GB') }}"

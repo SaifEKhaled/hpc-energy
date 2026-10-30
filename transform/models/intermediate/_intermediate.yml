@@ -1,0 +1,22 @@
+version: 2
+
+models:
+  - name: int_job_power
+    columns:
+      - name: job_id
+        tests: [unique, not_null]
+      - name: energy_kwh
+        tests:
+          - dbt_utils_free_range:
+              arguments: {min_value: 0, inclusive: false}
+
+  - name: int_power_baseline
+    description: Single row; CPU-only reference for the GPU-idle heuristic.
+    tests:
+      - row_count_equals:
+          arguments: {expected: 1}
+
+  - name: int_user_history
+    columns:
+      - name: job_id
+        tests: [unique, not_null]

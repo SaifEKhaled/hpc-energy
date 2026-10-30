@@ -1,0 +1,23 @@
+name: hpcenergy
+version: "1.0.0"
+profile: hpcenergy
+config-version: 2
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+
+vars:
+  sample_seconds: 20
+  # A GPU job whose (node - cpu - mem) power per node stays within this many
+  # watts of the CPU-only baseline is flagged as "GPUs likely idle".
+  gpu_idle_margin_w: 60
+
+models:
+  hpcenergy:
+    staging:
+      +materialized: view
+    intermediate:
+      +materialized: table
+    marts:
+      +materialized: table

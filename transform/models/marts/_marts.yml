@@ -1,0 +1,48 @@
+version: 2
+
+models:
+  - name: fct_jobs
+    description: >
+      One row per job: request, outcome, measured power and energy, and the
+      user's history as of submission (hist_* columns, no look-ahead).
+    columns:
+      - name: job_id
+        tests: [unique, not_null]
+      - name: user_id
+        tests:
+          - relationships:
+              arguments:
+                to: ref('dim_users')
+                field: user_id
+      - name: energy_kwh
+        description: Integrated node power, kWh.
+        tests: [not_null]
+      - name: mean_w_per_node
+        description: Average node power per allocated node, W.
+        tests:
+          - dbt_utils_free_range:
+              arguments: {min_value: 250, max_value: 3000}  # 2x POWER9 + 4x V100 tops out near 2.5 kW
+              config:
+                where: "not power_trace_suspect"
+      - name: hist_n_jobs
+        tests: [not_null]
+
+  - name: dim_users
+    columns:
+      - name: user_id
+        tests: [unique, not_null]
+
+  - name: mart_energy_by_outcome
+    columns:
+      - name: job_state
+        tests: [unique, not_null]
+
+  - name: mart_power_timeline
+    columns:
+      - name: hour
+        tests: [unique, not_null]
+
+  - name: mart_gpu_idle
+    columns:
+      - name: gpu_usage
+        tests: [unique, not_null]

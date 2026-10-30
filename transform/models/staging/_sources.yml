@@ -1,0 +1,19 @@
+version: 2
+
+sources:
+  - name: bronze
+    description: >
+      PM100 job table (Antici et al., SC-W 2023) after hpcenergy ingest: one
+      parquet dataset per table, Hive-partitioned by submission month.
+    tables:
+      - name: jobs
+        meta:
+          external_location: >-
+            read_parquet('{{ env_var("HPCENERGY_BRONZE", "../data/bronze") }}/jobs/*/*.parquet',
+            hive_partitioning = true)
+      - name: power
+        description: one row per (job, 20 s sample)
+        meta:
+          external_location: >-
+            read_parquet('{{ env_var("HPCENERGY_BRONZE", "../data/bronze") }}/power/*/*.parquet',
+            hive_partitioning = true)
