@@ -22,6 +22,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", type=Path, default=DATA / "raw" / "sample.parquet")
     p.add_argument("--jobs", type=int, default=3000)
 
+    p = sub.add_parser("train", help="fit and evaluate the power model")
+    p.add_argument("--db", type=Path, default=DATA / "warehouse.duckdb")
+    p.add_argument("--out", type=Path, default=ROOT / "results" / "model")
+
     args = ap.parse_args(argv)
     if args.cmd == "ingest":
         from .ingest import build_bronze
@@ -31,6 +35,14 @@ def main(argv: list[str] | None = None) -> int:
         from .synthetic import write_sample
 
         write_sample(args.out, args.jobs)
+    elif args.cmd == "train":
+        import json
+
+        from .model import evaluate
+
+        res = evaluate(args.db, args.out)
+        print(json.dumps({k: res[k] for k in ("n_train", "n_test", "metrics", "p90_coverage",
+                                              "test_energy_mwh")}, indent=2))
     return 0
 
 

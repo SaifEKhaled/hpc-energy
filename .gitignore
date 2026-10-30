@@ -8,3 +8,4 @@ transform/logs/
 transform/dbt_packages/
 .venv/
 logs/
+results/**/*.parquet

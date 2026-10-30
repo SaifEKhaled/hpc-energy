@@ -1,0 +1,144 @@
+{
+  "n_train": 38979,
+  "n_valid": 12634,
+  "n_test": 29228,
+  "n_test_cold_start": 23,
+  "test_period": [
+    "2020-09-01 02:00:11+02:00",
+    "2020-10-13 01:21:35+02:00"
+  ],
+  "metrics": [
+    {
+      "model": "global median",
+      "mae_w": 158.0176253073792,
+      "mape": 0.18437859295457554,
+      "mae_w_cold_start": 107.75223404763956,
+      "mae_w_with_history": 158.05721113168923
+    },
+    {
+      "model": "median by GPUs/node (request only)",
+      "mae_w": 155.43459468276959,
+      "mape": 0.1817795377668876,
+      "mae_w_cold_start": 102.53928051094525,
+      "mae_w_with_history": 155.47625166705149
+    },
+    {
+      "model": "user history (same shape, then any)",
+      "mae_w": 119.3175292801824,
+      "mape": 0.15276162337270674,
+      "mae_w_cold_start": 102.53928051094525,
+      "mae_w_with_history": 119.33074276149355
+    },
+    {
+      "model": "LightGBM",
+      "mae_w": 114.81420178261922,
+      "mape": 0.14472597115282523,
+      "mae_w_cold_start": 105.71280060583372,
+      "mae_w_with_history": 114.82136946716183
+    }
+  ],
+  "p90_coverage": 0.8650951142739839,
+  "p90_mean_margin_w": 180.35583593925836,
+  "test_energy_mwh": {
+    "measured": 380.9743413736557,
+    "predicted": 368.64083235768845
+  },
+  "importance": [
+    {
+      "feature": "hist_shape_mean_w_per_node",
+      "gain_share": 0.24085045098644098
+    },
+    {
+      "feature": "hist_recent10_w_per_node",
+      "gain_share": 0.12665563597755544
+    },
+    {
+      "feature": "last_w_per_node",
+      "gain_share": 0.10022409377675207
+    },
+    {
+      "feature": "submit_hour",
+      "gain_share": 0.07083044603799296
+    },
+    {
+      "feature": "hist_shape_n_jobs",
+      "gain_share": 0.0538358317700117
+    },
+    {
+      "feature": "hist_mean_runtime_fraction",
+      "gain_share": 0.052580518333970434
+    },
+    {
+      "feature": "hist_std_w_per_node",
+      "gain_share": 0.045882613814271195
+    },
+    {
+      "feature": "time_limit_s",
+      "gain_share": 0.04526392876741974
+    },
+    {
+      "feature": "hist_mean_w_per_node",
+      "gain_share": 0.04348696963839106
+    },
+    {
+      "feature": "hist_completion_rate",
+      "gain_share": 0.04161293876740842
+    },
+    {
+      "feature": "hist_energy_kwh",
+      "gain_share": 0.03633787264993705
+    },
+    {
+      "feature": "hist_n_jobs",
+      "gain_share": 0.02917041319129423
+    },
+    {
+      "feature": "num_tasks",
+      "gain_share": 0.027284764988563574
+    },
+    {
+      "feature": "mem_req_gb",
+      "gain_share": 0.021782246234534567
+    },
+    {
+      "feature": "num_cores_req",
+      "gain_share": 0.01571541793863862
+    },
+    {
+      "feature": "submit_dow",
+      "gain_share": 0.01197597728958234
+    },
+    {
+      "feature": "cores_per_node_req",
+      "gain_share": 0.010901085673933691
+    },
+    {
+      "feature": "cores_per_task",
+      "gain_share": 0.008076148299707457
+    },
+    {
+      "feature": "num_nodes_req",
+      "gain_share": 0.00774542701676507
+    },
+    {
+      "feature": "partition_id",
+      "gain_share": 0.004232126999781617
+    },
+    {
+      "feature": "qos_id",
+      "gain_share": 0.0038878701540003445
+    },
+    {
+      "feature": "gpus_per_node_req",
+      "gain_share": 0.0016672216930474649
+    },
+    {
+      "feature": "threads_per_core",
+      "gain_share": 0.0
+    }
+  ],
+  "best_iterations": {
+    "median": 116,
+    "p90": 191
+  }
+}
