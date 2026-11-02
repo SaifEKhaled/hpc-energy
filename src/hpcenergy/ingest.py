@@ -78,7 +78,9 @@ def build_bronze(raw: Path, out: Path, threads: int | None = None) -> dict[str, 
     t_power = time.time() - t0
 
     counts = {
-        "jobs": con.execute(f"SELECT count(*) FROM read_parquet('{out}/jobs/*/*.parquet')").fetchone()[0],
+        "jobs": con.execute(
+            f"SELECT count(*) FROM read_parquet('{out}/jobs/*/*.parquet')"
+        ).fetchone()[0],
         "power_samples": con.execute(
             f"SELECT count(*) FROM read_parquet('{out}/power/*/*.parquet')"
         ).fetchone()[0],

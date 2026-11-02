@@ -42,9 +42,14 @@ TRAIN_END = "2020-08-01"
 VALID_END = "2020-09-01"
 
 
-def load(db: Path) -> pd.DataFrame:
-    """Jobs worth predicting: >= 10 minutes and with a trustworthy trace."""
+def load(db: Path, all_jobs: bool = False) -> pd.DataFrame:
+    """Jobs worth predicting: >= 10 minutes and with a trustworthy trace.
+
+    all_jobs=True returns every job (same features) for scoring.
+    """
     con = duckdb.connect(str(db), read_only=True)
+    where = "true" if all_jobs else (
+        "run_time_s >= 600 and has_full_trace and not power_trace_suspect")
     df = con.execute(f"""
         select
             job_id, user_id, submit_time, run_time_s, num_nodes_alloc, energy_kwh,
@@ -57,9 +62,7 @@ def load(db: Path) -> pd.DataFrame:
             dayofweek(submit_time)                 as submit_dow,
             {", ".join(HISTORY_FEATURES)}
         from fct_jobs
-        where run_time_s >= 600
-          and has_full_trace
-          and not power_trace_suspect
+        where {where}
         order by submit_time
     """).df()
     for c in CATEGORICAL:
@@ -111,7 +114,9 @@ def fit(train: pd.DataFrame, valid: pd.DataFrame, seed: int = 0) -> Fitted:
                   # All 20 hardware threads on a hybrid laptop CPU made training
                   # ~10x slower than 8 (same oversubscription as in wavegpu's CPU
                   # solver); see README.
-                  num_threads=8)
+                  num_threads=8,
+                  # bit-for-bit reproducible results across runs
+                  deterministic=True, force_row_wise=True)
     boosters = {}
     for name, params in (("median", {"objective": "l1"}),
                          ("p90", {"objective": "quantile", "alpha": 0.9})):
@@ -164,7 +169,7 @@ def evaluate(db: Path, out: Path) -> dict:
     pred_mwh = float(np.sum(preds["LightGBM"] * nodes * hours) / 1e6)
 
     gain = model.median.feature_importance("gain")
-    importance = sorted(zip(model.features, gain / gain.sum()), key=lambda t: -t[1])
+    importance = sorted(zip(model.features, gain / gain.sum(), strict=False), key=lambda t: -t[1])
 
     result = {
         "n_train": len(train), "n_valid": len(valid), "n_test": len(test),
@@ -181,13 +186,17 @@ def evaluate(db: Path, out: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (out / "metrics.json").write_text(json.dumps(result, indent=2))
 
-    # Predictions for every job (train/valid/test) for the scheduling study.
-    # The simulation only uses the test window.
-    full = df[["job_id"]].copy()
-    full["pred_w_per_node"] = model.median.predict(df[model.features],
-                                                   num_iteration=model.median.best_iteration)
-    full["pred_p90_w_per_node"] = model.p90.predict(df[model.features],
-                                                    num_iteration=model.p90.best_iteration)
+    # Score every job (short ones too) for the scheduling study, which replays
+    # the whole test-window workload. Categories must match training.
+    everything = load(db, all_jobs=True)
+    for c in CATEGORICAL:
+        everything[c] = pd.Categorical(everything[c], categories=train[c].cat.categories)
+    full = everything[["job_id"]].copy()
+    full["pred_w_per_node"] = model.median.predict(
+        everything[model.features], num_iteration=model.median.best_iteration)
+    full["pred_p90_w_per_node"] = model.p90.predict(
+        everything[model.features], num_iteration=model.p90.best_iteration)
+    full["request_class_w_per_node"] = baseline_request_class(train, everything)
     full.to_parquet(out / "predictions.parquet")
 
     _plots(test, y, preds, p90, importance, out)

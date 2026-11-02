@@ -26,6 +26,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--db", type=Path, default=DATA / "warehouse.duckdb")
     p.add_argument("--out", type=Path, default=ROOT / "results" / "model")
 
+    p = sub.add_parser("study", help="power-capped scheduling replay of the test window")
+    p.add_argument("--db", type=Path, default=DATA / "warehouse.duckdb")
+    p.add_argument("--predictions", type=Path,
+                   default=ROOT / "results" / "model" / "predictions.parquet")
+    p.add_argument("--out", type=Path, default=ROOT / "results" / "sim")
+
     args = ap.parse_args(argv)
     if args.cmd == "ingest":
         from .ingest import build_bronze
@@ -43,6 +49,10 @@ def main(argv: list[str] | None = None) -> int:
         res = evaluate(args.db, args.out)
         print(json.dumps({k: res[k] for k in ("n_train", "n_test", "metrics", "p90_coverage",
                                               "test_energy_mwh")}, indent=2))
+    elif args.cmd == "study":
+        from .study import run_study
+
+        run_study(args.db, args.predictions, args.out)
     return 0
 
 

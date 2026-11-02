@@ -7,7 +7,7 @@ point is to exercise every column, state and edge case, not to fake results.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +20,7 @@ STATE_P = [0.78, 0.13, 0.05, 0.03, 0.007, 0.003]
 
 def write_sample(out: Path, n_jobs: int = 3000, seed: int = 7) -> None:
     rng = np.random.default_rng(seed)
-    t0 = datetime(2020, 5, 5, tzinfo=timezone.utc)
+    t0 = datetime(2020, 5, 5, tzinfo=UTC)
 
     users = rng.integers(0, 60, n_jobs)
     # each user has a "typical" power draw, which is what makes history useful
@@ -37,7 +37,8 @@ def write_sample(out: Path, n_jobs: int = 3000, seed: int = 7) -> None:
         "derived_ec", "submit_time", "eligible_time", "start_time", "end_time", "run_time",
         "time_limit", "priority", "num_nodes_req", "num_nodes_alloc", "num_cores_req",
         "num_cores_alloc", "num_gpus_req", "num_gpus_alloc", "mem_req", "mem_alloc",
-        "num_tasks", "cores_per_task", "threads_per_core", "shared", "req_switch", "req_nodes", "nodes",
+        "num_tasks", "cores_per_task", "threads_per_core", "shared", "req_switch", "req_nodes",
+        "nodes",
         "cores_alloc_layout", "cores_allocated", "node_power_consumption",
         "mem_power_consumption", "cpu_power_consumption")}
 
@@ -103,7 +104,8 @@ def write_sample(out: Path, n_jobs: int = 3000, seed: int = 7) -> None:
         ("num_gpus_req", pa.int64()), ("num_gpus_alloc", pa.int64()),
         ("mem_req", pa.int64()), ("mem_alloc", pa.int64()), ("num_tasks", pa.float64()),
         ("cores_per_task", pa.int64()), ("threads_per_core", pa.float64()),
-        ("shared", pa.string()), ("req_switch", pa.int64()), ("req_nodes", pa.string()), ("nodes", pa.list_(pa.int64())),
+        ("shared", pa.string()), ("req_switch", pa.int64()), ("req_nodes", pa.string()),
+        ("nodes", pa.list_(pa.int64())),
         ("cores_alloc_layout", pa.string()), ("cores_allocated", pa.string()),
         ("node_power_consumption", pa.list_(pa.int32())),
         ("mem_power_consumption", pa.list_(pa.int32())),
