@@ -32,6 +32,10 @@ def main(argv: list[str] | None = None) -> int:
                    default=ROOT / "results" / "model" / "predictions.parquet")
     p.add_argument("--out", type=Path, default=ROOT / "results" / "sim")
 
+    p = sub.add_parser("report", help="README figures from the marts")
+    p.add_argument("--db", type=Path, default=DATA / "warehouse.duckdb")
+    p.add_argument("--out", type=Path, default=ROOT / "docs" / "img")
+
     args = ap.parse_args(argv)
     if args.cmd == "ingest":
         from .ingest import build_bronze
@@ -53,6 +57,10 @@ def main(argv: list[str] | None = None) -> int:
         from .study import run_study
 
         run_study(args.db, args.predictions, args.out)
+    elif args.cmd == "report":
+        from .report import make_figures
+
+        make_figures(args.db, args.out)
     return 0
 
 
