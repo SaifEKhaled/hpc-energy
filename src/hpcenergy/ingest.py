@@ -21,6 +21,7 @@ and re-cleaned without going back to the source.
 
 from __future__ import annotations
 
+import shutil
 import time
 from pathlib import Path
 
@@ -38,8 +39,23 @@ JOB_COLUMNS = [
 SAMPLE_SECONDS = 20
 
 
+def _swap_in(staged: Path, final: Path) -> None:
+    """Replace `final` with the fully written `staged` directory."""
+    old = final.with_name(final.name + ".old")
+    shutil.rmtree(old, ignore_errors=True)
+    if final.exists():
+        final.rename(old)
+    staged.rename(final)
+    shutil.rmtree(old, ignore_errors=True)
+
+
 def build_bronze(raw: Path, out: Path, threads: int | None = None) -> dict[str, int]:
-    """Write the bronze layer and return row counts."""
+    """Write the bronze layer and return row counts.
+
+    Idempotent: each table is written to a staging directory and swapped in
+    only once complete, so a rerun replaces everything (no stale partitions)
+    and a crash mid-write leaves the previous version intact.
+    """
     out.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect()
     if threads:
@@ -54,11 +70,15 @@ def build_bronze(raw: Path, out: Path, threads: int | None = None) -> dict[str, 
         f"FROM read_parquet('{src}')"
     )
 
+    staged = {name: out / f"{name}.staging" for name in ("jobs", "power")}
+    for d in staged.values():
+        shutil.rmtree(d, ignore_errors=True)
+
     t0 = time.time()
     cols = ", ".join(JOB_COLUMNS)
     con.execute(f"""
         COPY (SELECT {cols}, submit_month FROM raw)
-        TO '{out / "jobs"}' (FORMAT parquet, PARTITION_BY (submit_month), OVERWRITE_OR_IGNORE,
+        TO '{staged["jobs"]}' (FORMAT parquet, PARTITION_BY (submit_month),
                             COMPRESSION zstd)
     """)
     t_jobs = time.time() - t0
@@ -72,10 +92,13 @@ def build_bronze(raw: Path, out: Path, threads: int | None = None) -> dict[str, 
                    unnest(node_power_consumption) AS node_w
             FROM raw
         )
-        TO '{out / "power"}' (FORMAT parquet, PARTITION_BY (submit_month), OVERWRITE_OR_IGNORE,
+        TO '{staged["power"]}' (FORMAT parquet, PARTITION_BY (submit_month),
                              COMPRESSION zstd, ROW_GROUP_SIZE 1000000)
     """)
     t_power = time.time() - t0
+    for name, d in staged.items():
+        _swap_in(d, out / name)
+    shutil.rmtree(out / ".tmp", ignore_errors=True)
 
     counts = {
         "jobs": con.execute(
