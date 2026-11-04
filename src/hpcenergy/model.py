@@ -63,7 +63,7 @@ def load(db: Path, all_jobs: bool = False) -> pd.DataFrame:
             {", ".join(HISTORY_FEATURES)}
         from fct_jobs
         where {where}
-        order by submit_time
+        order by submit_time, job_id
     """).df()
     for c in CATEGORICAL:
         df[c] = df[c].astype("category")

@@ -29,7 +29,7 @@ def load_jobs(db: Path, predictions: Path) -> pd.DataFrame:
         from fct_jobs j join read_parquet('{predictions}') p using (job_id)
         where j.submit_time >= timestamptz '{WINDOW_START} 00:00:00+00'
           and j.run_time_s > 0
-        order by submit
+        order by submit, j.job_id
     """).df()
     return df
 
