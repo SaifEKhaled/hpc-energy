@@ -1,0 +1,68 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint-and-unit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: ruff check src tests dags
+      - run: python -m pytest -v tests
+
+  pipeline:
+    # PM100 is not redistributed here, so CI runs the whole chain on a
+    # synthetic file with the exact raw schema: ingest -> dbt build (every
+    # model and data test) -> model -> scheduling study.
+    runs-on: ubuntu-24.04
+    env:
+      HPCENERGY_BRONZE: ${{ github.workspace }}/ci/bronze
+      HPCENERGY_DB: ${{ github.workspace }}/ci/warehouse.duckdb
+      HPCENERGY_MEM: 4GB
+      DBT_PROFILES_DIR: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e .
+      - name: synthetic raw data
+        run: hpcenergy sample --out ci/raw.parquet --jobs 3000
+      - name: bronze
+        run: hpcenergy ingest --raw ci/raw.parquet --out ci/bronze
+      - name: dbt build
+        working-directory: transform
+        run: dbt build --fail-fast
+      - name: model
+        run: hpcenergy train --db ci/warehouse.duckdb --out ci/model
+      - name: scheduling study
+        run: hpcenergy study --db ci/warehouse.duckdb --predictions ci/model/predictions.parquet --out ci/sim
+
+  dag:
+    # The DAG must import in a real Airflow, not just parse as Python.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: >
+          pip install "apache-airflow==3.0.6"
+          --constraint https://raw.githubusercontent.com/apache/airflow/constraints-3.0.6/constraints-3.12.txt
+      - name: import check
+        env:
+          AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/dags
+          AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+        run: |
+          airflow db migrate
+          airflow dags list-import-errors | tee errors.txt
+          grep -q "No data found" errors.txt
+          airflow tasks list pm100_pipeline
