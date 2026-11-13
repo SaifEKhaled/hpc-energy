@@ -1,0 +1,201 @@
+# hpc-energy
+
+A data pipeline and analysis of real supercomputer power data: **231,238 jobs and
+65 million 20-second power samples** from CINECA's Marconi100 (the PM100 dataset,
+May to October 2020). The pipeline answers three questions:
+
+1. Where does the energy of an HPC machine go?
+2. Can you predict how much power a job will draw *at the moment it is submitted*?
+3. What is that prediction worth to a scheduler running under a power cap?
+
+Python, DuckDB, dbt, LightGBM, Airflow. Everything runs on a laptop: the full
+build over 65M rows takes about 15 seconds.
+
+```
+raw parquet (287 MB, nested lists)
+  └─ hpcenergy ingest ─────────── bronze: jobs + exploded power samples, partitioned by month
+      └─ dbt build ────────────── staging → intermediate → marts, 43 models and data tests
+          ├─ hpcenergy train ──── power-per-node model, time-split evaluation vs baselines
+          │   └─ hpcenergy study ─ FCFS + EASY backfill replay under a power cap
+          └─ hpcenergy report ─── figures below
+  all orchestrated by dags/pm100_pipeline.py (Airflow 3)
+```
+
+## 1. Where the energy goes
+
+![energy by outcome](docs/img/energy_by_outcome.png)
+
+**Jobs that hit their time limit are 3.8% of jobs and 22% of the energy** (262 MWh
+of 1,169). A timeout runs to the full requested limit by definition, so each one
+is expensive. Not all of that is waste: some codes checkpoint and run to the limit
+on purpose, and the data can't tell those apart from jobs that simply hung.
+
+![GPU use](docs/img/gpu_idle.png)
+
+**About a fifth of allocated GPU-hours look idle.** Node power minus CPU and memory
+power is mostly the four V100s per node. On CPU-only jobs that remainder sits at a
+median of 429 W per node (4,087 reference jobs): that is the "GPUs doing nothing"
+level. GPU jobs that stay within 60 W of it account for 1.06M of 5.19M GPU-hours,
+and ten users hold 39% of those. This is a heuristic, not ground truth: a job
+could be memory-bound on the GPU at low power. But it's the kind of signal a centre
+can follow up with users, and the threshold is a dbt variable.
+
+![power timeline](docs/img/power_timeline.png)
+
+Measured draw of the jobs in the dataset: 328 kW on average, 895 kW peak. The
+gaps are days with no power data for exclusive jobs in PM100. This is not the
+whole machine: PM100 only contains jobs that had their nodes to themselves.
+
+## 2. Predicting power at submission
+
+Target: mean power per node, which ranges from ~430 W (GPUs idle) to over 1.5 kW.
+Total job power is that times the node count, which is known at submission.
+
+The setup is where most projects like this go wrong, so:
+
+- **Time split, not a random one.** Train on May to July, early-stop on August,
+  test on September to October (29,228 jobs). A random split puts a user's
+  future jobs in the training set.
+- **Only features available at submission.** The resource request, plus the user's
+  history built in dbt with an ASOF join on `end_time < submit_time`: only jobs
+  that had *finished* before the submission count. A dbt test asserts it.
+- **Baselines an operator could actually run.**
+
+| predictor | MAE (W/node) | MAPE |
+|---|---|---|
+| global median | 158 | 18.4% |
+| median by requested GPUs per node | 155 | 18.2% |
+| user's history (same job shape, else any) | 119 | 15.3% |
+| LightGBM, request + history | **115** | **14.4%** |
+
+![prediction](results/model/prediction.png)
+
+The honest reading: **the request tells you almost nothing, the user's history tells
+you most of it, and gradient boosting adds about 3.5% on top of a one-line rule.**
+The predictions also compress toward the middle (the horizontal band in the
+scatter), because many jobs from the same user draw very different power.
+Only 23 test jobs came from users with no history, too few to say anything
+about cold start.
+
+A second model predicts the 90th percentile. It covers 87.3% of test jobs instead
+of 90%: user behaviour drifted between the August tuning month and the test months.
+
+## 3. What a prediction is worth: a power-capped scheduler
+
+`hpcenergy study` replays all 88,837 jobs submitted in the test window through
+first-come-first-served scheduling with EASY backfill, on Marconi100's 980 nodes,
+with a facility power cap as a second resource. The scheduler only knows what a real
+one would: requested time limits (jobs actually end at their real runtime) and a
+power *estimate* per job. The simulated machine draws each job's *measured* power.
+
+![power cap study](results/sim/power_cap_study.png)
+
+At a cap of 70% of the uncapped peak (632 kW):
+
+| power estimate the scheduler uses | mean wait | time over the cap |
+|---|---|---|
+| nameplate (99th percentile, 1,295 W/node) | 81 h | 0% |
+| median by requested GPUs | 10 min | 19.4% |
+| ML median | 35 min | 15.9% |
+| **ML 90th percentile** | **2.3 h** | **0.02%** |
+| oracle (true power) | 44 min | 0% |
+
+The usual safe choice, budgeting every node at near-maximum power, never breaks
+the cap, but it leaves 22% of the cap unused and the queue becomes unusable.
+Median estimates, ML or not, keep queues short because they break the cap a
+fifth of the time. The P90 model keeps to the cap and waits 36x less than the
+nameplate budget. That's where the prediction earns its keep, much more than
+the 4-watt MAE gain suggests: what matters for capping is a calibrated upper
+bound, not a better average.
+
+Simplifications, so nobody has to dig for them: each job draws its mean power
+for its whole run, so short spikes above the mean are invisible to the
+"time over cap" number. There is one queue with no priorities or fair-share.
+Backfill looks 100 jobs deep. Only PM100's exclusive jobs are replayed.
+
+## What the data tests caught
+
+The dbt tests weren't decoration; they found three real problems.
+
+- **The three power sensors aren't aligned.** The first version zipped node, CPU
+  and memory power lists by position. A not-null test failed on 1.1M rows: in
+  11.6% of jobs the lists have different lengths, because the sensors drop
+  samples independently, so the k-th CPU sample isn't the same 20 s window as the
+  k-th node sample. Node power is now the only time series; CPU and memory are
+  used as per-job averages.
+- **Some traces miss nodes.** A range test flagged a 162-node job averaging 3.5 W
+  per node. 69 jobs fall below 250 W/node, which is impossible for a powered
+  node (idle draw is above 300 W). They're flagged `power_trace_suspect`.
+- **Sensor gaps.** 5.5% of jobs longer than 200 s have traces that cover less than
+  80% of their runtime. They're flagged `has_full_trace = false` and kept out of
+  model training. A test warns if the rate goes above 7%.
+
+Also worth knowing: 71,722 jobs are COMPLETED but exited on signal 15 (SIGTERM).
+
+## Running it
+
+You need the PM100 job table, `job_table.parquet` (~290 MB), from Zenodo:
+<https://doi.org/10.5281/zenodo.10127767>. Put it in `data/raw/`.
+
+```bash
+pip install -e ".[dev]"
+hpcenergy ingest                    # ~25 s, ~1 GB RAM
+cd transform && DBT_PROFILES_DIR=. dbt build && cd ..   # ~15 s
+hpcenergy train                     # ~7 s
+hpcenergy study                     # ~2 min
+hpcenergy report
+```
+
+Or through Airflow, from a separate environment:
+
+```bash
+export AIRFLOW__CORE__DAGS_FOLDER=$PWD/dags HPCENERGY_BIN=/path/to/project/env/bin
+airflow db migrate && airflow dags test pm100_pipeline
+```
+
+No data? `hpcenergy sample` writes a synthetic file with the exact raw schema. CI
+runs the whole chain on it (ingest, every dbt model and test, model, study),
+plus ruff, the unit tests, and an import check of the DAG in a real Airflow 3.
+
+## Layout
+
+```
+src/hpcenergy/   ingest.py (bronze), model.py, sim.py (scheduler), study.py, report.py
+transform/       dbt project: models/{staging,intermediate,marts}, tests/, macros/
+dags/            Airflow DAG
+tests/           ingestion idempotency, scheduler behaviour
+results/         model metrics and plots, power-cap study table
+```
+
+Ingestion is idempotent: each table is written to a staging directory and
+swapped in when complete. DuckDB's own `OVERWRITE` left stale partitions behind.
+
+## Engineering notes
+
+- `int_user_history` would naively be an O(n²) self-join (every job against all of
+  the user's earlier jobs). It's a window over each user's jobs in end-time order,
+  then an ASOF join. Ties need care: several jobs can end in the same second, and
+  the join must pick the row that has seen all of them.
+- LightGBM with all 20 threads of this hybrid laptop CPU took 6.5 minutes. With 8
+  threads it takes 6.5 seconds.
+- Reproducibility took two fixes. LightGBM's `deterministic` mode alone wasn't
+  enough: after a warehouse rebuild the test MAE moved from 116.3 to 115.4 W,
+  because DuckDB doesn't promise row order and jobs submitted in the same
+  second came back shuffled. Training data is now ordered by
+  `(submit_time, job_id)`, and two rebuilds give byte-identical metrics.
+
+## Next steps
+
+- Predict runtime too (energy = power x time), and use it for backfill instead of
+  the requested limit.
+- Use the per-job power *profile*, not just the mean, in the simulation, to see
+  how much headroom spikes really need.
+- Conformal recalibration of the P90 bound on a rolling window, to fix the 86%
+  coverage.
+
+## Data
+
+PM100: F. Antici, M. Seyedkazemi Ardebili, A. Bartolini, Z. Kiziltan, *PM100: A Job
+Power Consumption Dataset of a Large-scale Production HPC System*, SC-W 2023.
+Derived from the M100 dataset (Borghesi et al., Scientific Data 2023). The data
+isn't redistributed in this repository.
