@@ -8,7 +8,7 @@ import duckdb
 import numpy as np
 
 TEXT, TEXT2, GRID = "#191919", "#666666", "#e6e6e6"
-BLUE, ORANGE = "#257de0", "#f47230"
+BLUE, ORANGE, PURPLE = "#257de0", "#f47230", "#8a63d2"
 
 
 def _style(plt):
@@ -108,3 +108,50 @@ def make_figures(db: Path, out: Path) -> None:
     ax.set_title("Who holds them", loc="left", color=TEXT)
     _clean(ax, "y")
     fig.savefig(out / "gpu_idle.png", dpi=130)
+
+    # 4. how much of the requested time limit jobs use
+    d = con.execute("""
+        select job_state, frac_bin, n_jobs, node_hours_requested, node_hours_used
+        from mart_runtime_usage order by job_state, frac_bin
+    """).df()
+    fig, axs = plt.subplots(1, 2, figsize=(11, 3.8), constrained_layout=True,
+                            gridspec_kw={"width_ratios": [1.3, 1]})
+    med = dict(con.execute("""
+        select job_state, median(runtime_fraction_of_limit) from fct_jobs
+        where time_limit_s > 0 and run_time_s > 0 group by 1
+    """).fetchall())
+    ax = axs[0]
+    for state, color in (("COMPLETED", BLUE), ("FAILED", ORANGE), ("CANCELLED", PURPLE)):
+        g = d[d.job_state == state]
+        # bins are lower edges; the cumulative share is reached at the upper edge
+        upper = np.minimum(g.frac_bin.to_numpy() * 10 ** 0.1, 1.0)
+        cum = np.cumsum(g.n_jobs.to_numpy()) / g.n_jobs.sum() * 100
+        ax.step(np.r_[1e-4, upper], np.r_[0, cum], where="pre", color=color, lw=2,
+                label=f"{state.lower()} (median {med[state]:.1%})")
+    ax.axhline(50, color=TEXT2, lw=0.8, ls=":")
+    ax.set_xscale("log")
+    ax.set_xlim(1e-4, 1.0)
+    ax.set_ylim(0, 100)
+    ax.set_xlabel("fraction of the time limit used (log)")
+    ax.set_ylabel("cumulative share of jobs (%)")
+    ax.set_title("Most jobs end long before their time limit", loc="left", color=TEXT)
+    ax.legend(frameon=False, loc="upper left")
+    _clean(ax, "y")
+
+    ax = axs[1]
+    t = d.groupby("job_state")[["node_hours_requested", "node_hours_used"]].sum()
+    t = t.sort_values("node_hours_requested").tail(4) / 1e6
+    y = np.arange(len(t))
+    ax.barh(y + 0.19, t.node_hours_requested, height=0.36, color=GRID, label="requested")
+    ax.barh(y - 0.19, t.node_hours_used, height=0.36, color=BLUE, label="used")
+    for yi, r, u in zip(y, t.node_hours_requested, t.node_hours_used, strict=True):
+        ax.text(r + 0.08, yi + 0.19, f"{r:.2f} M", va="center", fontsize=8.5, color=TEXT)
+        ax.text(u + 0.08, yi - 0.19, f"{u:.2f} M ({u / r:.0%})", va="center", fontsize=8.5,
+                color=TEXT)
+    ax.set_yticks(y, t.index)
+    ax.set_xlim(0, t.node_hours_requested.max() * 1.3)
+    ax.set_xlabel("node-hours (millions)")
+    ax.set_title("Requested vs used node-hours", loc="left", color=TEXT)
+    ax.legend(frameon=False, loc="lower right")
+    _clean(ax)
+    fig.savefig(out / "runtime_usage.png", dpi=130)

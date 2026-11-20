@@ -17,3 +17,10 @@ where {{ column_name }} is not null and (
 {% test row_count_equals(model, expected) %}
 select count(*) as n from {{ model }} having count(*) <> {{ expected }}
 {% endtest %}
+
+{% test unique_combination(model, columns) %}
+select {{ columns | join(', ') }}, count(*) as n
+from {{ model }}
+group by {{ columns | join(', ') }}
+having count(*) > 1
+{% endtest %}

@@ -46,6 +46,17 @@ Measured draw of the jobs in the dataset: 328 kW on average, 895 kW peak. The
 gaps are days with no power data for exclusive jobs in PM100. This is not the
 whole machine: PM100 only contains jobs that had their nodes to themselves.
 
+![runtime usage](docs/img/runtime_usage.png)
+
+**Jobs use 16% of the node-hours they reserve.** The median completed job runs
+for 2.8% of its time limit. That matters because the scheduler plans backfill
+around the *limit*: a job asking for 24 hours blocks a 24-hour hole in the plan
+even if it finishes in 40 minutes. 39% of all jobs run for under a minute, and
+41k "completed" jobs ran for about one second on a 24-hour limit; two users
+submitted 95% of those, which looks like scripted submissions that exit
+immediately. They cost almost no energy (185 kWh) but every one goes through
+the scheduler.
+
 ## 2. Predicting power at submission
 
 Target: mean power per node, which ranges from ~430 W (GPUs idle) to over 1.5 kW.

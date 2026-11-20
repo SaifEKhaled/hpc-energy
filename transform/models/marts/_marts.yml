@@ -46,3 +46,15 @@ models:
     columns:
       - name: gpu_usage
         tests: [unique, not_null]
+
+  - name: mart_runtime_usage
+    description: Jobs and node-hours by outcome and fraction of the time limit used (log bins).
+    tests:
+      - unique_combination:
+          arguments: {columns: [job_state, frac_bin]}
+    columns:
+      - name: frac_bin
+        tests:
+          - not_null
+          - dbt_utils_free_range:
+              arguments: {min_value: 0.0001, max_value: 1}
