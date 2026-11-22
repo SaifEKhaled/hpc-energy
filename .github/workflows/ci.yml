@@ -66,3 +66,4 @@ jobs:
           airflow dags list-import-errors | tee errors.txt
           grep -q "No data found" errors.txt
           airflow tasks list pm100_pipeline
+          airflow tasks list pm100_monthly

@@ -164,6 +164,14 @@ export AIRFLOW__CORE__DAGS_FOLDER=$PWD/dags HPCENERGY_BIN=/path/to/project/env/b
 airflow db migrate && airflow dags test pm100_pipeline
 ```
 
+There are two DAGs. `pm100_pipeline` is the manual full rebuild above.
+`pm100_monthly` loads one submission month per run (`hpcenergy ingest --month
+2020-07`) and rebuilds the warehouse, scheduled `@monthly` over May to October
+2020 with catchup, the way it would run against a live accounting feed.
+Backfilling all six months through it from an empty bronze layer gives
+partitions that are row-for-row identical (by hash) to the full rebuild, and
+`dbt build` passes 47/47.
+
 No data? `hpcenergy sample` writes a synthetic file with the exact raw schema. CI
 runs the whole chain on it (ingest, every dbt model and test, model, study),
 plus ruff, the unit tests, and an import check of the DAG in a real Airflow 3.
@@ -178,8 +186,10 @@ tests/           ingestion idempotency, scheduler behaviour
 results/         model metrics and plots, power-cap study table
 ```
 
-Ingestion is idempotent: each table is written to a staging directory and
-swapped in when complete. DuckDB's own `OVERWRITE` left stale partitions behind.
+Ingestion is idempotent: each table (or, with `--month`, each partition) is
+written to a staging directory and swapped in when complete, so a crash leaves
+the previous version intact and rerunning a month replaces exactly that month.
+DuckDB's own `OVERWRITE` left stale partitions behind. One month takes ~4 s.
 
 ## Engineering notes
 

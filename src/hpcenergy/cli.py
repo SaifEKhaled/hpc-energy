@@ -17,6 +17,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--raw", type=Path, default=DATA / "raw" / "job_table.parquet")
     p.add_argument("--out", type=Path, default=DATA / "bronze")
     p.add_argument("--threads", type=int, default=None)
+    p.add_argument("--month", default=None,
+                   help="rebuild only this submission month (YYYY-MM)")
 
     p = sub.add_parser("sample", help="write a small synthetic raw file (CI, tests)")
     p.add_argument("--out", type=Path, default=DATA / "raw" / "sample.parquet")
@@ -40,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "ingest":
         from .ingest import build_bronze
 
-        build_bronze(args.raw, args.out, args.threads)
+        build_bronze(args.raw, args.out, args.threads, args.month)
     elif args.cmd == "sample":
         from .synthetic import write_sample
 
