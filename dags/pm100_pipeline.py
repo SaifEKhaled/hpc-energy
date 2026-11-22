@@ -44,10 +44,10 @@ def step(task_id: str, cmd: str, subdir: str = "", **kw) -> BashOperator:
     )
 
 
-def dbt_build() -> BashOperator:
+def dbt_build(extra: str = "") -> BashOperator:
     # `dbt build` runs models and their tests in DAG order and skips downstream
     # models when a test fails, so bad data never reaches the marts.
-    return step("dbt_build", '"$HPCENERGY_BIN/dbt" build --fail-fast', "transform")
+    return step("dbt_build", f'"$HPCENERGY_BIN/dbt" build --fail-fast {extra}', "transform")
 
 
 with DAG(
@@ -69,7 +69,8 @@ with DAG(
         f'"$HPCENERGY_BIN/hpcenergy" ingest --raw "{{{{ params.raw }}}}" '
         f"--out data/bronze --month {month}",
     )
-    ingest >> dbt_build()
+    # incremental models only reprocess the month that was just loaded
+    ingest >> dbt_build(f"--vars '{{months: [\"{month}\"]}}'")
 
 
 with DAG(
@@ -87,7 +88,7 @@ with DAG(
         "ingest_bronze",
         '"$HPCENERGY_BIN/hpcenergy" ingest --raw "{{ params.raw }}" --out data/bronze',
     )
-    build = dbt_build()
+    build = dbt_build("--full-refresh")
     dbt_docs = step("dbt_docs", '"$HPCENERGY_BIN/dbt" docs generate', "transform")
     train = step("train_power_model", '"$HPCENERGY_BIN/hpcenergy" train')
     study = step(

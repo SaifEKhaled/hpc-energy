@@ -197,6 +197,16 @@ DuckDB's own `OVERWRITE` left stale partitions behind. One month takes ~4 s.
   the user's earlier jobs). It's a window over each user's jobs in end-time order,
   then an ASOF join. Ties need care: several jobs can end in the same second, and
   the join must pick the row that has seen all of them.
+- `int_job_power` (the 65M-row aggregate) is an incremental model that
+  replaces whole submission months (delete+insert on `submit_month`); the
+  monthly DAG passes the month it just loaded. It works, and CI checks that
+  reloading a month gives the same table as a full build. But it doesn't pay
+  off here: one month takes 0.5 s instead of 1.0 s, and the whole `dbt build` goes
+  from 9.8 s to 9.2 s, because DuckDB aggregates 65M rows in about a second. At
+  this size the simpler full rebuild is the better choice. The incremental
+  path would start to matter at roughly 100x the data, or with an engine
+  where a full scan costs money. (The two results differ only in
+  `std_node_w`, by 3e-14 W: floating-point summation order.)
 - LightGBM with all 20 threads of this hybrid laptop CPU took 6.5 minutes. With 8
   threads it takes 6.5 seconds.
 - Reproducibility took two fixes. LightGBM's `deterministic` mode alone wasn't

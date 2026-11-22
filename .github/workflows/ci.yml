@@ -41,6 +41,16 @@ jobs:
       - name: dbt build
         working-directory: transform
         run: dbt build --fail-fast
+      - name: incremental month equals full build
+        run: |
+          snap() { python -c "import duckdb, os; print(duckdb.connect(os.environ['HPCENERGY_DB'], read_only=True).execute('select count(*), round(sum(energy_kwh), 3), round(sum(mean_node_w), 2) from int_job_power').fetchone())"; }
+          m=$(python -c "import duckdb; print(duckdb.execute(\"select min(strftime(submit_time, '%Y-%m')) from read_parquet('ci/raw.parquet')\").fetchone()[0])")
+          before=$(snap)
+          hpcenergy ingest --raw ci/raw.parquet --out ci/bronze --month "$m"
+          (cd transform && dbt build --fail-fast --vars "{months: [\"$m\"]}")
+          after=$(snap)
+          echo "month $m: $before -> $after"
+          test "$before" = "$after"
       - name: model
         run: hpcenergy train --db ci/warehouse.duckdb --out ci/model
       - name: scheduling study
