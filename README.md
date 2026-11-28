@@ -207,6 +207,15 @@ DuckDB's own `OVERWRITE` left stale partitions behind. One month takes ~4 s.
   path would start to matter at roughly 100x the data, or with an engine
   where a full scan costs money. (The two results differ only in
   `std_node_w`, by 3e-14 W: floating-point summation order.)
+- The marts have enforced dbt contracts (column names and types, plus primary
+  keys on `fct_jobs` and `dim_users`), because the model, the study and the
+  report read them. If a change makes `run_time_s` an INTEGER instead of a
+  BIGINT, the build stops before touching the table:
+
+  ```
+  | column_name | definition_type | contract_type | mismatch_reason    |
+  | run_time_s  | BIGINT          | INTEGER       | data type mismatch |
+  ```
 - LightGBM with all 20 threads of this hybrid laptop CPU took 6.5 minutes. With 8
   threads it takes 6.5 seconds.
 - Reproducibility took two fixes. LightGBM's `deterministic` mode alone wasn't

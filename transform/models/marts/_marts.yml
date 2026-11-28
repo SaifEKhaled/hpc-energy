@@ -1,60 +1,179 @@
+# Marts are what the model, the study and the dashboard read, so their shape
+# is a contract: dbt refuses to build a mart whose columns or types drift
+# from this file, instead of letting a downstream job fail later.
 version: 2
-
 models:
-  - name: fct_jobs
-    description: >
-      One row per job: request, outcome, measured power and energy, and the
-      user's history as of submission (hist_* columns, no look-ahead).
-    columns:
-      - name: job_id
-        tests: [unique, not_null]
-      - name: user_id
-        tests:
-          - relationships:
-              arguments:
-                to: ref('dim_users')
-                field: user_id
-      - name: energy_kwh
-        description: Integrated node power, kWh.
-        tests: [not_null]
-      - name: mean_w_per_node
-        description: Average node power per allocated node, W.
-        tests:
-          - dbt_utils_free_range:
-              arguments: {min_value: 250, max_value: 3000}  # 2x POWER9 + 4x V100 tops out near 2.5 kW
-              config:
-                where: "not power_trace_suspect"
-      - name: hist_n_jobs
-        tests: [not_null]
-
-  - name: dim_users
-    columns:
-      - name: user_id
-        tests: [unique, not_null]
-
-  - name: mart_energy_by_outcome
-    columns:
-      - name: job_state
-        tests: [unique, not_null]
-
-  - name: mart_power_timeline
-    columns:
-      - name: hour
-        tests: [unique, not_null]
-
-  - name: mart_gpu_idle
-    columns:
-      - name: gpu_usage
-        tests: [unique, not_null]
-
-  - name: mart_runtime_usage
-    description: Jobs and node-hours by outcome and fraction of the time limit used (log bins).
+- name: fct_jobs
+  description: >
+    One row per job: request, outcome, measured power and energy, and the
+    user's history as of submission (hist_* columns, no look-ahead).
+  config:
+    contract: {enforced: true}
+  columns:
+  - name: job_id
+    data_type: bigint
+    tests: [unique, not_null]
+    constraints:
+    - {type: not_null}
+    - {type: primary_key}
+  - name: user_id
+    data_type: bigint
     tests:
-      - unique_combination:
-          arguments: {columns: [job_state, frac_bin]}
-    columns:
-      - name: frac_bin
-        tests:
-          - not_null
-          - dbt_utils_free_range:
-              arguments: {min_value: 0.0001, max_value: 1}
+    - relationships:
+        arguments: {to: ref('dim_users'), field: user_id}
+  - {name: group_id, data_type: bigint}
+  - {name: partition_id, data_type: varchar}
+  - {name: qos_id, data_type: varchar}
+  - {name: job_state, data_type: varchar}
+  - {name: state_reason, data_type: varchar}
+  - {name: exit_code, data_type: integer}
+  - {name: exit_signal, data_type: integer}
+  - {name: submit_time, data_type: timestamp with time zone}
+  - {name: eligible_time, data_type: timestamp with time zone}
+  - {name: start_time, data_type: timestamp with time zone}
+  - {name: end_time, data_type: timestamp with time zone}
+  - {name: submit_month, data_type: varchar}
+  - {name: wait_s, data_type: double}
+  - {name: run_time_s, data_type: bigint}
+  - {name: time_limit_s, data_type: bigint}
+  - {name: priority, data_type: bigint}
+  - {name: num_nodes_req, data_type: bigint}
+  - {name: num_nodes_alloc, data_type: bigint}
+  - {name: num_cores_req, data_type: bigint}
+  - {name: num_cores_alloc, data_type: bigint}
+  - {name: num_gpus_req, data_type: bigint}
+  - {name: num_gpus_alloc, data_type: bigint}
+  - {name: mem_req_gb, data_type: bigint}
+  - {name: mem_alloc_gb, data_type: bigint}
+  - {name: num_tasks, data_type: double}
+  - {name: cores_per_task, data_type: bigint}
+  - {name: threads_per_core, data_type: double}
+  - {name: shared, data_type: varchar}
+  - {name: n_cpu_samples, data_type: bigint}
+  - {name: mean_cpu_w, data_type: double}
+  - {name: mean_mem_w, data_type: double}
+  - {name: n_samples, data_type: bigint}
+  - name: energy_kwh
+    data_type: double
+    description: Integrated node power, kWh.
+    tests: [not_null]
+  - {name: mean_node_w, data_type: double}
+  - {name: peak_node_w, data_type: integer}
+  - {name: p95_node_w, data_type: double}
+  - {name: std_node_w, data_type: double}
+  - name: mean_w_per_node
+    data_type: double
+    description: Average node power per allocated node, W.
+    tests:
+    - dbt_utils_free_range:
+        arguments: {min_value: 250, max_value: 3000}  # 2x POWER9 + 4x V100 tops out near 2.5 kW
+        config: {where: not power_trace_suspect}
+  - {name: other_w_per_node, data_type: double}
+  - {name: cpu_share, data_type: double}
+  - {name: mem_share, data_type: double}
+  - {name: trace_coverage, data_type: double}
+  - {name: has_full_trace, data_type: boolean}
+  - {name: power_trace_suspect, data_type: boolean}
+  - {name: node_hours, data_type: double}
+  - {name: gpu_hours, data_type: double}
+  - {name: runtime_fraction_of_limit, data_type: double}
+  - {name: is_completed, data_type: boolean}
+  - {name: gpus_likely_idle, data_type: boolean}
+  - name: hist_n_jobs
+    data_type: bigint
+    tests: [not_null]
+  - {name: hist_mean_w_per_node, data_type: double}
+  - {name: hist_std_w_per_node, data_type: double}
+  - {name: hist_mean_runtime_fraction, data_type: double}
+  - {name: hist_completion_rate, data_type: double}
+  - {name: hist_energy_kwh, data_type: double}
+  - {name: last_w_per_node, data_type: double}
+  - {name: hist_recent10_w_per_node, data_type: double}
+  - {name: hist_shape_n_jobs, data_type: bigint}
+  - {name: hist_shape_mean_w_per_node, data_type: double}
+  - {name: hist_as_of, data_type: timestamp with time zone}
+- name: dim_users
+  config:
+    contract: {enforced: true}
+  columns:
+  - name: user_id
+    data_type: bigint
+    tests: [unique, not_null]
+    constraints:
+    - {type: not_null}
+    - {type: primary_key}
+  - {name: group_id, data_type: bigint}
+  - {name: first_submit, data_type: timestamp with time zone}
+  - {name: last_submit, data_type: timestamp with time zone}
+  - {name: n_jobs, data_type: bigint}
+  - {name: node_hours, data_type: double}
+  - {name: gpu_hours, data_type: double}
+  - {name: energy_kwh, data_type: double}
+  - {name: completion_rate, data_type: double}
+  - {name: energy_not_completed_kwh, data_type: double}
+  - {name: gpu_hours_likely_idle, data_type: double}
+  - {name: mean_w_per_node, data_type: double}
+- name: mart_energy_by_outcome
+  config:
+    contract: {enforced: true}
+  columns:
+  - name: job_state
+    data_type: varchar
+    tests: [unique, not_null]
+    constraints:
+    - {type: not_null}
+    - {type: primary_key}
+  - {name: n_jobs, data_type: bigint}
+  - {name: node_hours, data_type: double}
+  - {name: gpu_hours, data_type: double}
+  - {name: energy_mwh, data_type: double}
+  - {name: share_of_energy, data_type: double}
+  - {name: median_runtime_min, data_type: double}
+- name: mart_power_timeline
+  config:
+    contract: {enforced: true}
+  columns:
+  - name: hour
+    data_type: timestamp with time zone
+    tests: [unique, not_null]
+    constraints:
+    - {type: not_null}
+    - {type: primary_key}
+  - {name: mean_kw, data_type: double}
+  - {name: peak_kw, data_type: double}
+  - {name: max_running_jobs, data_type: bigint}
+  - {name: n_ticks, data_type: bigint}
+- name: mart_gpu_idle
+  config:
+    contract: {enforced: true}
+  columns:
+  - name: gpu_usage
+    data_type: varchar
+    tests: [unique, not_null]
+    constraints:
+    - {type: not_null}
+    - {type: primary_key}
+  - {name: n_jobs, data_type: bigint}
+  - {name: n_users, data_type: bigint}
+  - {name: gpu_hours, data_type: double}
+  - {name: energy_mwh, data_type: double}
+  - {name: median_other_w_per_node, data_type: double}
+- name: mart_runtime_usage
+  description: Jobs and node-hours by outcome and fraction of the time limit used (log bins).
+  config:
+    contract: {enforced: true}
+  tests:
+  - unique_combination:
+      arguments:
+        columns: [job_state, frac_bin]
+  columns:
+  - {name: job_state, data_type: varchar}
+  - name: frac_bin
+    data_type: double
+    tests:
+    - not_null
+    - dbt_utils_free_range:
+        arguments: {min_value: 0.0001, max_value: 1}
+  - {name: n_jobs, data_type: bigint}
+  - {name: node_hours_requested, data_type: double}
+  - {name: node_hours_used, data_type: double}
