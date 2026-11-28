@@ -157,6 +157,19 @@ hpcenergy study                     # ~2 min
 hpcenergy report
 ```
 
+Or in Docker (data stays on the host in `./data`):
+
+```bash
+docker compose run --rm pipeline                 # whole pipeline, once
+RAW=sample docker compose run --rm pipeline      # same, on synthetic data
+docker compose up airflow                        # Airflow UI on localhost:8080
+```
+
+The Airflow image keeps the project in its own virtualenv and points the DAGs
+at it, so Airflow's pinned dependencies and dbt's never have to agree. CI
+builds both images and runs the pipeline in each, the second time as a full
+Airflow DAG run.
+
 Or through Airflow, from a separate environment:
 
 ```bash

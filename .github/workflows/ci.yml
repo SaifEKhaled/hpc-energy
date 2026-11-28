@@ -77,3 +77,26 @@ jobs:
           grep -q "No data found" errors.txt
           airflow tasks list pm100_pipeline
           airflow tasks list pm100_monthly
+
+  docker:
+    # Both images build, and the pipeline runs inside each on synthetic data:
+    # once directly, once as a full Airflow DAG run.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: app image
+        run: docker build --target app -t hpc-energy .
+      - name: pipeline in the app image
+        run: docker run --rm -e RAW=sample hpc-energy
+      - name: airflow image
+        run: docker build --target airflow -t hpc-energy-airflow .
+      - name: DAG run in the airflow image
+        run: |
+          docker run --rm hpc-energy-airflow bash -c '
+            set -e
+            mkdir -p /opt/project/data/raw
+            $HPCENERGY_BIN/hpcenergy sample --out /opt/project/data/raw/sample.parquet
+            airflow db migrate > /dev/null
+            airflow dags test pm100_pipeline \
+              -c "{\"raw\": \"/opt/project/data/raw/sample.parquet\"}" 2>&1 | tee run.log
+            grep -q "DagRun Finished.*state=success" run.log'

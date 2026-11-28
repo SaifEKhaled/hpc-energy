@@ -1,0 +1,10 @@
+data/
+results/**/*.parquet
+**/__pycache__/
+.pytest_cache/
+transform/target/
+transform/logs/
+.git/
+.venv/
+*.duckdb
+*.duckdb.wal

@@ -1,0 +1,22 @@
+# Data lives on the host in ./data (the PM100 file goes in ./data/raw/).
+services:
+  pipeline:
+    build: {context: ., target: app}
+    image: hpc-energy:latest
+    volumes:
+      - ./data:/app/data
+      - ./results:/app/results
+      - ./docs/img:/app/docs/img
+    environment:
+      RAW: ${RAW:-data/raw/job_table.parquet}
+
+  airflow:
+    build: {context: ., target: airflow}
+    image: hpc-energy-airflow:latest
+    command: standalone
+    ports: ["8080:8080"]
+    volumes:
+      - ./data:/opt/project/data
+      - ./results:/opt/project/results
+      - ./docs/img:/opt/project/docs/img
+      - ./dags:/opt/project/dags
