@@ -9,3 +9,4 @@ transform/dbt_packages/
 .venv/
 logs/
 results/**/*.parquet
+*.egg-info/
