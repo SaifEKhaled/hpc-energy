@@ -25,7 +25,8 @@ ENTRYPOINT ["scripts/run_pipeline.sh"]
 FROM apache/airflow:3.0.6-python3.12 AS airflow
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir /opt/hpcenergy && chown airflow:root /opt/hpcenergy
 COPY --chown=airflow:root . /opt/project
 USER airflow
 # the project gets its own venv: Airflow's pinned dependencies and dbt's
