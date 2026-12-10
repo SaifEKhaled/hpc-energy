@@ -25,7 +25,8 @@ def load_jobs(db: Path, predictions: Path) -> pd.DataFrame:
                j.run_time_s, j.time_limit_s, j.num_nodes_alloc as nodes,
                -- the 69 traces that missed nodes would make jobs look free
                greatest(j.mean_w_per_node, 300)                as true_w_per_node,
-               p.pred_w_per_node, p.pred_p90_w_per_node, p.request_class_w_per_node
+               p.pred_w_per_node, p.pred_p90_w_per_node, p.request_class_w_per_node,
+               p.pred_p90_conformal_w_per_node
         from fct_jobs j join read_parquet('{predictions}') p using (job_id)
         where j.submit_time >= timestamptz '{WINDOW_START} 00:00:00+00'
           and j.run_time_s > 0
@@ -64,6 +65,7 @@ ESTIMATORS = {
     "request class median": "request_class_w_per_node",
     "ML median": "pred_w_per_node",
     "ML p90": "pred_p90_w_per_node",
+    "ML p90, conformal": "pred_p90_conformal_w_per_node",
     "oracle (measured)": "true_w_per_node",
 }
 
@@ -119,7 +121,8 @@ def _plot(table: pd.DataFrame, out: Path) -> None:
 
     text, text2, grid = "#191919", "#666666", "#e6e6e6"
     colors = {"nameplate (p99 W/node)": "#257de0", "request class median": "#f47230",
-              "ML median": "#00b894", "ML p90": "#f2a600", "oracle (measured)": "#ee7fac"}
+              "ML median": "#00b894", "ML p90": "#f2a600",
+              "ML p90, conformal": "#8e6bd8", "oracle (measured)": "#ee7fac"}
     plt.rcParams.update({"font.size": 10, "axes.edgecolor": text2, "xtick.color": text2,
                          "ytick.color": text2, "axes.labelcolor": text})
     capped = table.dropna(subset=["cap_fraction"])
@@ -143,7 +146,7 @@ def _plot(table: pd.DataFrame, out: Path) -> None:
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
     axs[1].legend(frameon=False, fontsize=9, loc="upper left")
-    axs[1].annotate("nameplate, ML p90 and oracle overlap here (< 0.1%)", (75, 0.4),
+    axs[1].annotate("nameplate, both ML p90 lines and oracle\noverlap here (< 0.4%)", (75, 0.4),
                     xytext=(78, 6), fontsize=9, color=text2,
                     arrowprops=dict(arrowstyle="-", color=text2, lw=0.8))
     fig.savefig(out / "power_cap_study.png", dpi=130)

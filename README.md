@@ -91,6 +91,18 @@ about cold start.
 A second model predicts the 90th percentile. It covers 87.3% of test jobs instead
 of 90%: user behaviour drifted between the August tuning month and the test months.
 
+I tried fixing that with a rolling conformal offset ([conformal.py](src/hpcenergy/conformal.py)):
+at each submission, add the 90% conformal quantile of (measured - P90) over the
+last 2,000 jobs that had already finished.
+
+| P90 bound | coverage | mean margin over the median |
+|---|---|---|
+| as trained | 87.3% | 187 W |
+| + conformal offset | 89.2% | 209 W |
+
+Close, not exactly 90%: jobs from the same user come in bursts, so they aren't
+exchangeable. Window size (500 to 10,000) barely changes it.
+
 ## 3. What a prediction is worth: a power-capped scheduler
 
 `hpcenergy study` replays all 88,837 jobs submitted in the test window through
@@ -109,6 +121,7 @@ At a cap of 70% of the uncapped peak (632 kW):
 | median by requested GPUs | 10 min | 19.4% |
 | ML median | 35 min | 15.9% |
 | **ML 90th percentile** | **2.3 h** | **0.02%** |
+| ML 90th percentile, conformal | 2.9 h | 0% |
 | oracle (true power) | 44 min | 0% |
 
 The usual safe choice, budgeting every node at near-maximum power, never breaks
@@ -118,6 +131,11 @@ fifth of the time. The P90 model keeps to the cap and waits 36x less than the
 nameplate budget. That's where the prediction earns its keep, much more than
 the 4-watt MAE gain suggests: what matters for capping is a calibrated upper
 bound, not a better average.
+
+The conformal version didn't help the scheduler though: waits went up at every
+cap (2.3 → 2.9 h at 70%) and at 60% it went over the cap slightly more often.
+The cap is on the total of all running jobs, and summing per-job P90s already
+over-budgets that total, which is why the raw P90 almost never breaks the cap.
 
 Simplifications, so nobody has to dig for them: each job draws its mean power
 for its whole run, so short spikes above the mean are invisible to the
@@ -243,8 +261,7 @@ DuckDB's own `OVERWRITE` left stale partitions behind. One month takes ~4 s.
   the requested limit.
 - Use the per-job power *profile*, not just the mean, in the simulation, to see
   how much headroom spikes really need.
-- Conformal recalibration of the P90 bound on a rolling window, to fix the 86%
-  coverage.
+- Calibrate the power margin on the total of running jobs instead of per job.
 
 ## Data
 
