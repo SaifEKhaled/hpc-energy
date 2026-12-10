@@ -24,6 +24,8 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
+from .conformal import rolling_offsets
+
 TARGET = "mean_w_per_node"
 
 REQUEST_FEATURES = [
@@ -41,6 +43,10 @@ CATEGORICAL = ["qos_id", "partition_id"]
 TRAIN_END = "2020-08-01"
 VALID_END = "2020-09-01"
 
+CONFORMAL_ALPHA = 0.1
+CONFORMAL_WINDOW = 2000
+CONFORMAL_WINDOWS = (500, 1000, 2000, 5000, 10000)
+
 
 def load(db: Path, all_jobs: bool = False) -> pd.DataFrame:
     """Jobs worth predicting: >= 10 minutes and with a trustworthy trace.
@@ -52,7 +58,7 @@ def load(db: Path, all_jobs: bool = False) -> pd.DataFrame:
         "run_time_s >= 600 and has_full_trace and not power_trace_suspect")
     df = con.execute(f"""
         select
-            job_id, user_id, submit_time, run_time_s, num_nodes_alloc, energy_kwh,
+            job_id, user_id, submit_time, end_time, run_time_s, num_nodes_alloc, energy_kwh,
             {TARGET},
             {", ".join(f for f in REQUEST_FEATURES if f not in (
                 "gpus_per_node_req", "cores_per_node_req", "submit_hour", "submit_dow"))},
@@ -128,6 +134,10 @@ def fit(train: pd.DataFrame, valid: pd.DataFrame, seed: int = 0) -> Fitted:
     return Fitted(boosters["median"], boosters["p90"], features)
 
 
+def _epoch(ts: pd.Series) -> np.ndarray:
+    return ts.dt.tz_convert("UTC").dt.tz_localize(None).to_numpy("datetime64[s]").astype(np.int64)
+
+
 def mae(y, p):
     return float(np.mean(np.abs(y - p)))
 
@@ -150,6 +160,28 @@ def evaluate(db: Path, out: Path) -> dict:
                                          num_iteration=model.median.best_iteration),
     }
     p90 = model.p90.predict(test[model.features], num_iteration=model.p90.best_iteration)
+
+    # jobs from August on, each usable once it has ended
+    pool = pd.concat([valid, test])
+    pool_p90 = model.p90.predict(pool[model.features], num_iteration=model.p90.best_iteration)
+    pool_end = _epoch(pool["end_time"])
+    pool_score = pool[TARGET].to_numpy() - pool_p90
+    test_submit = _epoch(test["submit_time"])
+    conformal = {}
+    for w in CONFORMAL_WINDOWS:
+        off = rolling_offsets(pool_end, pool_score, test_submit,
+                              alpha=CONFORMAL_ALPHA, window=w)
+        conformal[w] = {"coverage": float(np.mean(y <= p90 + off)),
+                        "mean_offset_w": float(np.mean(off)),
+                        "mean_margin_w": float(np.mean(p90 + off - preds["LightGBM"]))}
+    p90_cal = p90 + rolling_offsets(pool_end, pool_score, test_submit,
+                                    alpha=CONFORMAL_ALPHA, window=CONFORMAL_WINDOW)
+    coverage_by_week = (
+        pd.DataFrame({"week": test["submit_time"].dt.tz_convert("UTC").dt.strftime("%G-W%V"),
+                      "raw": y <= p90, "conformal": y <= p90_cal})
+        .groupby("week").agg(jobs=("raw", "size"), raw=("raw", "mean"),
+                             conformal=("conformal", "mean"))
+        .reset_index().to_dict(orient="records"))
 
     cold = (test["hist_n_jobs"] == 0).to_numpy()
     rows = []
@@ -178,6 +210,13 @@ def evaluate(db: Path, out: Path) -> dict:
         "metrics": rows,
         "p90_coverage": float(np.mean(y <= p90)),
         "p90_mean_margin_w": float(np.mean(p90 - preds["LightGBM"])),
+        "p90_conformal": {
+            "alpha": CONFORMAL_ALPHA, "window": CONFORMAL_WINDOW,
+            "coverage": float(np.mean(y <= p90_cal)),
+            "mean_margin_w": float(np.mean(p90_cal - preds["LightGBM"])),
+            "by_window": {str(w): v for w, v in conformal.items()},
+            "by_week": coverage_by_week,
+        },
         "test_energy_mwh": {"measured": true_mwh, "predicted": pred_mwh},
         "importance": [{"feature": f, "gain_share": float(g)} for f, g in importance],
         "best_iterations": {"median": model.median.best_iteration,
@@ -197,6 +236,9 @@ def evaluate(db: Path, out: Path) -> dict:
     full["pred_p90_w_per_node"] = model.p90.predict(
         everything[model.features], num_iteration=model.p90.best_iteration)
     full["request_class_w_per_node"] = baseline_request_class(train, everything)
+    full["pred_p90_conformal_w_per_node"] = full["pred_p90_w_per_node"] + rolling_offsets(
+        pool_end, pool_score, _epoch(everything["submit_time"]),
+        alpha=CONFORMAL_ALPHA, window=CONFORMAL_WINDOW)
     full.to_parquet(out / "predictions.parquet")
 
     _plots(test, y, preds, p90, importance, out)
