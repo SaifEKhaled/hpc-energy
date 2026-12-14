@@ -14,21 +14,26 @@ from .sim import Job, simulate
 
 TOTAL_NODES = 980          # Marconi100
 WINDOW_START = "2020-09-01"
+TUNE_START = "2020-08-01"
 CAP_FRACTIONS = (0.9, 0.8, 0.7, 0.6)
+SCALES = np.round(np.arange(1.0, 1.61, 0.05), 2)
+TARGET_OVER = 0.001
 
 
-def load_jobs(db: Path, predictions: Path) -> pd.DataFrame:
+def load_jobs(db: Path, predictions: Path, start: str = WINDOW_START,
+              end: str | None = None) -> pd.DataFrame:
     con = duckdb.connect(str(db), read_only=True)
     df = con.execute(f"""
         select j.job_id,
-               epoch(j.submit_time - timestamptz '{WINDOW_START} 00:00:00+00') as submit,
+               epoch(j.submit_time - timestamptz '{start} 00:00:00+00') as submit,
                j.run_time_s, j.time_limit_s, j.num_nodes_alloc as nodes,
                -- the 69 traces that missed nodes would make jobs look free
                greatest(j.mean_w_per_node, 300)                as true_w_per_node,
                p.pred_w_per_node, p.pred_p90_w_per_node, p.request_class_w_per_node,
                p.pred_p90_conformal_w_per_node
         from fct_jobs j join read_parquet('{predictions}') p using (job_id)
-        where j.submit_time >= timestamptz '{WINDOW_START} 00:00:00+00'
+        where j.submit_time >= timestamptz '{start} 00:00:00+00'
+          {f"and j.submit_time < timestamptz '{end} 00:00:00+00'" if end else ""}
           and j.run_time_s > 0
         order by submit, j.job_id
     """).df()
@@ -46,9 +51,10 @@ def nameplate_w_per_node(db: Path) -> float:
     """).fetchone()[0]
 
 
-def make_jobs(df: pd.DataFrame, estimate_col: str | None, nameplate: float) -> list[Job]:
+def make_jobs(df: pd.DataFrame, estimate_col: str | None, nameplate: float,
+              scale: float = 1.0) -> list[Job]:
     est = (np.full(len(df), nameplate) if estimate_col is None
-           else df[estimate_col].to_numpy())
+           else df[estimate_col].to_numpy() * scale)
     true = df["true_w_per_node"].to_numpy()
     if estimate_col == "true_w_per_node":
         est = true
@@ -70,6 +76,18 @@ ESTIMATORS = {
 }
 
 
+def tune_scale(df: pd.DataFrame, nameplate: float, frac: float) -> float:
+    """Smallest multiplier on the ML median that keeps the August replay under the cap."""
+    peak = simulate(make_jobs(df, "true_w_per_node", nameplate), TOTAL_NODES).peak()
+    cap = frac * peak
+    for k in SCALES:
+        res = simulate(make_jobs(df, "pred_w_per_node", nameplate, k), TOTAL_NODES,
+                       power_cap=cap)
+        if res.time_over(cap) <= TARGET_OVER:
+            return float(k)
+    return float(SCALES[-1])
+
+
 def run_study(db: Path, predictions: Path, out: Path) -> pd.DataFrame:
     df = load_jobs(db, predictions)
     nameplate = nameplate_w_per_node(db)
@@ -82,11 +100,17 @@ def run_study(db: Path, predictions: Path, out: Path) -> pd.DataFrame:
 
     rows = [{"cap_fraction": None, "cap_kw": None, "estimator": "no cap",
              **_metrics(free, float("inf"))}]
+    tune = load_jobs(db, predictions, TUNE_START, WINDOW_START)
+    scales = {}
     for frac in CAP_FRACTIONS:
         cap = frac * peak0
-        for name, col in ESTIMATORS.items():
+        scales[frac] = tune_scale(tune, nameplate, frac)
+        print(f"cap {frac:.0%}: ML median x {scales[frac]:.2f} (tuned on August)")
+        runs = [(name, col, 1.0) for name, col in ESTIMATORS.items()]
+        runs.append(("ML median, scaled", "pred_w_per_node", scales[frac]))
+        for name, col, k in runs:
             t0 = time.time()
-            res = simulate(make_jobs(df, col, nameplate), TOTAL_NODES, power_cap=cap)
+            res = simulate(make_jobs(df, col, nameplate, k), TOTAL_NODES, power_cap=cap)
             m = _metrics(res, cap)
             rows.append({"cap_fraction": frac, "cap_kw": cap / 1e3, "estimator": name, **m})
             print(f"cap {frac:.0%} {name:24s} wait {m['mean_wait_min']:7.1f} min  "
@@ -98,6 +122,7 @@ def run_study(db: Path, predictions: Path, out: Path) -> pd.DataFrame:
     table.to_csv(out / "power_cap_study.csv", index=False)
     (out / "power_cap_study.json").write_text(json.dumps({
         "jobs": len(df), "uncapped_peak_kw": peak0 / 1e3, "nameplate_w_per_node": nameplate,
+        "median_scale_by_cap": {str(f): k for f, k in scales.items()},
         "total_nodes": TOTAL_NODES}, indent=2))
     _plot(table, out)
     return table
@@ -122,7 +147,8 @@ def _plot(table: pd.DataFrame, out: Path) -> None:
     text, text2, grid = "#191919", "#666666", "#e6e6e6"
     colors = {"nameplate (p99 W/node)": "#257de0", "request class median": "#f47230",
               "ML median": "#00b894", "ML p90": "#f2a600",
-              "ML p90, conformal": "#8e6bd8", "oracle (measured)": "#ee7fac"}
+              "ML p90, conformal": "#8e6bd8",
+              "ML median, scaled": "#191919", "oracle (measured)": "#ee7fac"}
     plt.rcParams.update({"font.size": 10, "axes.edgecolor": text2, "xtick.color": text2,
                          "ytick.color": text2, "axes.labelcolor": text})
     capped = table.dropna(subset=["cap_fraction"])
@@ -146,7 +172,8 @@ def _plot(table: pd.DataFrame, out: Path) -> None:
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
     axs[1].legend(frameon=False, fontsize=9, loc="upper left")
-    axs[1].annotate("nameplate, both ML p90 lines and oracle\noverlap here (< 0.4%)", (75, 0.4),
+    axs[1].annotate("nameplate, both ML p90 lines, scaled median\n"
+                    "and oracle overlap here (< 0.4%)", (75, 0.4),
                     xytext=(78, 6), fontsize=9, color=text2,
                     arrowprops=dict(arrowstyle="-", color=text2, lw=0.8))
     fig.savefig(out / "power_cap_study.png", dpi=130)

@@ -137,6 +137,13 @@ cap (2.3 → 2.9 h at 70%) and at 60% it went over the cap slightly more often.
 The cap is on the total of all running jobs, and summing per-job P90s already
 over-budgets that total, which is why the raw P90 almost never breaks the cap.
 
+Budgeting the total instead (ML median × k, with k the smallest value that keeps
+an August replay under the cap 99.9% of the time) was mixed: 12-29% shorter waits
+than P90 at the 70% and 60% caps, but over the cap more often than in August
+(0.36% at 90%) and slower at 80%. k tuned on one month doesn't carry over well
+enough, so P90 is still the simpler choice. All rows are in
+[power_cap_study.csv](results/sim/power_cap_study.csv).
+
 Simplifications, so nobody has to dig for them: each job draws its mean power
 for its whole run, so short spikes above the mean are invisible to the
 "time over cap" number. There is one queue with no priorities or fair-share.
@@ -261,7 +268,7 @@ DuckDB's own `OVERWRITE` left stale partitions behind. One month takes ~4 s.
   the requested limit.
 - Use the per-job power *profile*, not just the mean, in the simulation, to see
   how much headroom spikes really need.
-- Calibrate the power margin on the total of running jobs instead of per job.
+- Tune the total-power margin on a rolling window instead of one fixed month.
 
 ## Data
 

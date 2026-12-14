@@ -2,5 +2,11 @@
   "jobs": 88837,
   "uncapped_peak_kw": 903.4751794403808,
   "nameplate_w_per_node": 1294.6892550934185,
+  "median_scale_by_cap": {
+    "0.9": 1.1,
+    "0.8": 1.2,
+    "0.7": 1.15,
+    "0.6": 1.15
+  },
   "total_nodes": 980
 }
