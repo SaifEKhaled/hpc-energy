@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +35,12 @@ def main(argv: list[str] | None = None) -> int:
                    default=ROOT / "results" / "model" / "predictions.parquet")
     p.add_argument("--out", type=Path, default=ROOT / "results" / "sim")
 
+    p = sub.add_parser("publish", help="copy the marts to Postgres (atomic schema swap)")
+    p.add_argument("--db", type=Path, default=DATA / "warehouse.duckdb")
+    p.add_argument("--pg", default=os.environ.get("HPCENERGY_PG", ""),
+                   help="libpq connection string, e.g. postgresql://user:pw@host/db")
+    p.add_argument("--schema", default="analytics")
+
     p = sub.add_parser("report", help="README figures from the marts")
     p.add_argument("--db", type=Path, default=DATA / "warehouse.duckdb")
     p.add_argument("--out", type=Path, default=ROOT / "docs" / "img")
@@ -59,6 +66,13 @@ def main(argv: list[str] | None = None) -> int:
         from .study import run_study
 
         run_study(args.db, args.predictions, args.out)
+    elif args.cmd == "publish":
+        from .publish import publish
+
+        if not args.pg:
+            ap.error("give --pg or set HPCENERGY_PG")
+        for table, n in publish(args.db, args.pg, args.schema).items():
+            print(f"{args.schema}.{table}: {n} rows")
     elif args.cmd == "report":
         from .report import make_figures
 
