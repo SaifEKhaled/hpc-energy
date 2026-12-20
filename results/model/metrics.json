@@ -118,7 +118,8 @@
   },
   "test_energy_mwh": {
     "measured": 380.9743413736557,
-    "predicted": 367.2297118316192
+    "predicted": 367.2297118316192,
+    "predicted_at_submission": 209.6546050647615
   },
   "importance": [
     {
@@ -217,5 +218,48 @@
   "best_iterations": {
     "median": 90,
     "p90": 85
+  },
+  "runtime": {
+    "n_train": 107631,
+    "n_test": 88837,
+    "best_iteration": 197,
+    "metrics": [
+      {
+        "model": "requested limit",
+        "mean_abs_log2_err": 8.067059639666658,
+        "median_abs_log2_err": 6.643856189774724,
+        "within_2x": 0.11208167767934532,
+        "mae_h": 13.235337368814045,
+        "underestimated": 0.04026475455046884,
+        "planned_over_used": 9.524410559880028
+      },
+      {
+        "model": "user's mean fraction x limit",
+        "mean_abs_log2_err": 4.589937055517074,
+        "median_abs_log2_err": 2.649653485623131,
+        "within_2x": 0.28029987505206166,
+        "mae_h": 1.4289207463673814,
+        "underestimated": 0.2914663935072098,
+        "planned_over_used": 0.9589837644094185
+      },
+      {
+        "model": "mean of last two (Tsafrir 2007)",
+        "mean_abs_log2_err": 1.8059020874456726,
+        "median_abs_log2_err": 1.0,
+        "within_2x": 0.5757510947015321,
+        "mae_h": 1.3874515467153952,
+        "underestimated": 0.3531186330020149,
+        "planned_over_used": 1.153454558799605
+      },
+      {
+        "model": "LightGBM",
+        "mean_abs_log2_err": 1.63678919264849,
+        "median_abs_log2_err": 0.8395553058747737,
+        "within_2x": 0.5501198824813985,
+        "mae_h": 1.1849310408406073,
+        "underestimated": 0.4653016198205703,
+        "planned_over_used": 0.8131909791292955
+      }
+    ]
   }
 }

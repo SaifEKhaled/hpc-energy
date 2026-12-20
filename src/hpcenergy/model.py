@@ -38,6 +38,10 @@ HISTORY_FEATURES = [
     "hist_completion_rate", "hist_energy_kwh", "last_w_per_node", "hist_recent10_w_per_node",
     "hist_shape_n_jobs", "hist_shape_mean_w_per_node",
 ]
+RUNTIME_HISTORY_FEATURES = [
+    "last_run_time_s", "hist_recent2_run_time_s", "hist_shape_mean_log_run_time",
+    "last_shape_log_run_time",
+]
 CATEGORICAL = ["qos_id", "partition_id"]
 
 TRAIN_END = "2020-08-01"
@@ -66,7 +70,7 @@ def load(db: Path, all_jobs: bool = False) -> pd.DataFrame:
             num_cores_req / num_nodes_req          as cores_per_node_req,
             hour(submit_time)                      as submit_hour,
             dayofweek(submit_time)                 as submit_dow,
-            {", ".join(HISTORY_FEATURES)}
+            {", ".join(HISTORY_FEATURES + RUNTIME_HISTORY_FEATURES)}
         from fct_jobs
         where {where}
         order by submit_time, job_id
@@ -194,7 +198,7 @@ def evaluate(db: Path, out: Path) -> dict:
         })
 
     # Energy, the quantity an operator budgets: predicted power x nodes x
-    # actual runtime (runtime prediction is a separate problem).
+    # actual runtime (runtime predicted too: see predicted_at_submission).
     hours = test["run_time_s"].to_numpy() / 3600
     nodes = test["num_nodes_alloc"].to_numpy()
     true_mwh = float(np.sum(y * nodes * hours) / 1e6)
@@ -223,7 +227,6 @@ def evaluate(db: Path, out: Path) -> dict:
                             "p90": model.p90.best_iteration},
     }
     out.mkdir(parents=True, exist_ok=True)
-    (out / "metrics.json").write_text(json.dumps(result, indent=2))
 
     # Score every job (short ones too) for the scheduling study, which replays
     # the whole test-window workload. Categories must match training.
@@ -239,7 +242,34 @@ def evaluate(db: Path, out: Path) -> dict:
     full["pred_p90_conformal_w_per_node"] = full["pred_p90_w_per_node"] + rolling_offsets(
         pool_end, pool_score, _epoch(everything["submit_time"]),
         alpha=CONFORMAL_ALPHA, window=CONFORMAL_WINDOW)
+
+    from . import runtime
+
+    rt = everything[everything["run_time_s"] > 0]
+    rt_train, rt_valid, rt_test = split(rt)
+    rt_model = runtime.fit(rt_train, rt_valid)
+    rt_y = rt_test["run_time_s"].to_numpy()
+    rt_preds = {
+        "requested limit": rt_test["time_limit_s"].to_numpy(float),
+        "user's mean fraction x limit": runtime.baseline_user_fraction(rt_test),
+        "mean of last two (Tsafrir 2007)": runtime.baseline_recent2(rt_test),
+        "LightGBM": runtime.predict(rt_model, rt_test),
+    }
+    full["pred_runtime_s"] = runtime.predict(rt_model, everything)
+    full["recent2_runtime_s"] = runtime.baseline_recent2(everything)
     full.to_parquet(out / "predictions.parquet")
+
+    # energy known at submission: both power and runtime predicted
+    rt_of = full.set_index("job_id")["pred_runtime_s"]
+    pred_hours = test["job_id"].map(rt_of).to_numpy() / 3600
+    result["test_energy_mwh"]["predicted_at_submission"] = float(
+        np.sum(preds["LightGBM"] * nodes * pred_hours) / 1e6)
+    result["runtime"] = {
+        "n_train": len(rt_train), "n_test": len(rt_test),
+        "best_iteration": rt_model.best_iteration,
+        "metrics": [{"model": k, **runtime.metrics(rt_y, v)} for k, v in rt_preds.items()],
+    }
+    (out / "metrics.json").write_text(json.dumps(result, indent=2))
 
     _plots(test, y, preds, p90, importance, out)
     return result

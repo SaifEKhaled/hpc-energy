@@ -16,6 +16,8 @@ with finished as (
         mean_w_per_node,
         energy_kwh,
         runtime_fraction_of_limit,
+        run_time_s,
+        ln(greatest(run_time_s, 1))                     as log_run_time,
         is_completed::int                               as completed
     from {{ ref('int_jobs_enriched') }}
 ),
@@ -35,7 +37,11 @@ running_all as (
         -- the last 10 jobs is a decent stand-in for "recent behaviour"
         avg(mean_w_per_node) over (
             partition by user_id order by end_time, job_id
-            rows between 9 preceding and current row)  as hist_recent10_w_per_node
+            rows between 9 preceding and current row)  as hist_recent10_w_per_node,
+        run_time_s                                      as last_run_time_s,
+        avg(run_time_s) over (
+            partition by user_id order by end_time, job_id
+            rows between 1 preceding and current row)  as hist_recent2_run_time_s
     from finished
     window w as (partition by user_id order by end_time, job_id
                  rows between unbounded preceding and current row)
@@ -57,7 +63,9 @@ running_shape_all as (
         num_gpus_alloc,
         end_time,
         count(*) over w                                 as hist_shape_n_jobs,
-        avg(mean_w_per_node) over w                     as hist_shape_mean_w_per_node
+        avg(mean_w_per_node) over w                     as hist_shape_mean_w_per_node,
+        avg(log_run_time) over w                        as hist_shape_mean_log_run_time,
+        log_run_time                                    as last_shape_log_run_time
     from finished
     window w as (partition by user_id, num_nodes_alloc, num_gpus_alloc
                  order by end_time, job_id
@@ -81,8 +89,12 @@ select
     coalesce(r.hist_energy_kwh, 0)                      as hist_energy_kwh,
     r.last_w_per_node,
     r.hist_recent10_w_per_node,
+    r.last_run_time_s,
+    r.hist_recent2_run_time_s,
     coalesce(s.hist_shape_n_jobs, 0)                    as hist_shape_n_jobs,
     s.hist_shape_mean_w_per_node,
+    s.hist_shape_mean_log_run_time,
+    s.last_shape_log_run_time,
     r.end_time                                          as hist_as_of
 from {{ ref('stg_jobs') }} j
 asof left join running r

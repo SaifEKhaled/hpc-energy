@@ -89,8 +89,12 @@ models:
   - {name: hist_energy_kwh, data_type: double}
   - {name: last_w_per_node, data_type: double}
   - {name: hist_recent10_w_per_node, data_type: double}
+  - {name: last_run_time_s, data_type: bigint}
+  - {name: hist_recent2_run_time_s, data_type: double}
   - {name: hist_shape_n_jobs, data_type: bigint}
   - {name: hist_shape_mean_w_per_node, data_type: double}
+  - {name: hist_shape_mean_log_run_time, data_type: double}
+  - {name: last_shape_log_run_time, data_type: double}
   - {name: hist_as_of, data_type: timestamp with time zone}
 - name: dim_users
   config:
