@@ -25,3 +25,6 @@ hpcenergy train --db "$HPCENERGY_DB" --out results/model
 hpcenergy study --db "$HPCENERGY_DB" --predictions results/model/predictions.parquet \
     --out results/sim
 hpcenergy report --db "$HPCENERGY_DB" --out docs/img
+if [[ -n "${HPCENERGY_PG:-}" ]]; then
+    hpcenergy publish --db "$HPCENERGY_DB"
+fi

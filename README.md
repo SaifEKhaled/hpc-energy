@@ -1,5 +1,7 @@
 # hpc-energy
 
+[![ci](https://github.com/SaifEKhaled/hpc-energy/actions/workflows/ci.yml/badge.svg)](https://github.com/SaifEKhaled/hpc-energy/actions/workflows/ci.yml)
+
 A data pipeline and analysis of real supercomputer power data: **231,238 jobs and
 65 million 20-second power samples** from CINECA's Marconi100 (the PM100 dataset,
 May to October 2020). The pipeline answers three questions:
@@ -8,16 +10,30 @@ May to October 2020). The pipeline answers three questions:
 2. Can you predict how much power a job will draw *at the moment it is submitted*?
 3. What is that prediction worth to a scheduler running under a power cap?
 
-Python, DuckDB, dbt, LightGBM, Airflow. Everything runs on a laptop: the full
-build over 65M rows takes about 15 seconds.
+Python, DuckDB, dbt, LightGBM, Airflow, Postgres, Docker. Everything runs on a
+laptop: the full build over 65M rows takes about 15 seconds.
+
+**At a glance**
+
+- Idempotent bronze ingestion (staging + swap), monthly partitions, an `@monthly`
+  Airflow backfill that matches the full rebuild row for row.
+- 12 dbt models and 35 data tests, an incremental model, enforced contracts on the
+  marts; the tests caught three real data problems (below).
+- Marts published to Postgres with an atomic schema swap, for dashboards.
+- Power prediction at submission: 115 W MAE vs 155 W for the request-only
+  baseline, and a scheduling replay showing a P90 bound cuts queue waits 36x
+  vs nameplate budgeting under a 70% power cap.
+- CI runs lint, unit tests, the whole pipeline on synthetic data, the DAG in a
+  real Airflow, both Docker images, and the Postgres publish.
 
 ```
 raw parquet (287 MB, nested lists)
   └─ hpcenergy ingest ─────────── bronze: jobs + exploded power samples, partitioned by month
-      └─ dbt build ────────────── staging → intermediate → marts, 43 models and data tests
+      └─ dbt build ────────────── staging → intermediate → marts, 12 models, 35 tests
           ├─ hpcenergy train ──── power-per-node model, time-split evaluation vs baselines
           │   └─ hpcenergy study ─ FCFS + EASY backfill replay under a power cap
-          └─ hpcenergy report ─── figures below
+          ├─ hpcenergy report ─── figures below
+          └─ hpcenergy publish ── marts to Postgres (staging schema, then swap)
   all orchestrated by dags/pm100_pipeline.py (Airflow 3)
 ```
 
@@ -182,12 +198,26 @@ hpcenergy study                     # ~2 min
 hpcenergy report
 ```
 
+To serve the marts from Postgres (for Metabase or any BI tool):
+
+```bash
+hpcenergy publish --pg postgresql://user:pw@host/db    # or set HPCENERGY_PG
+```
+
+It copies the six marts into `analytics_staging`, adds primary keys, checks row
+counts, then drops `analytics` and renames the staging schema in one
+transaction. Dashboards see the old marts or the new ones, never a half-loaded
+table, and a failed publish leaves the old ones in place (tested). 231k rows
+take about 5 s.
+
 Or in Docker (data stays on the host in `./data`):
 
 ```bash
 docker compose run --rm pipeline                 # whole pipeline, once
 RAW=sample docker compose run --rm pipeline      # same, on synthetic data
 docker compose up airflow                        # Airflow UI on localhost:8080
+docker compose --profile dashboard up -d         # Postgres + Metabase on localhost:3000
+HPCENERGY_PG=postgresql://hpc:hpc@postgres/hpcenergy docker compose run --rm pipeline
 ```
 
 The Airflow image keeps the project in its own virtualenv and points the DAGs
@@ -217,7 +247,8 @@ plus ruff, the unit tests, and an import check of the DAG in a real Airflow 3.
 ## Layout
 
 ```
-src/hpcenergy/   ingest.py (bronze), model.py, sim.py (scheduler), study.py, report.py
+src/hpcenergy/   ingest.py (bronze), model.py, sim.py (scheduler), study.py, report.py,
+                 conformal.py, publish.py (Postgres)
 transform/       dbt project: models/{staging,intermediate,marts}, tests/, macros/
 dags/            Airflow DAG
 tests/           ingestion idempotency, scheduler behaviour

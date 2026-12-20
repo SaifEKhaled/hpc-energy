@@ -7,6 +7,14 @@ on:
 jobs:
   lint-and-unit:
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_PASSWORD: ci, POSTGRES_DB: hpcenergy}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      HPCENERGY_TEST_PG: postgresql://postgres:ci@localhost:5432/hpcenergy
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -27,6 +35,13 @@ jobs:
       HPCENERGY_DB: ${{ github.workspace }}/ci/warehouse.duckdb
       HPCENERGY_MEM: 4GB
       DBT_PROFILES_DIR: .
+      HPCENERGY_PG: postgresql://postgres:ci@localhost:5432/hpcenergy
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_PASSWORD: ci, POSTGRES_DB: hpcenergy}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -55,6 +70,11 @@ jobs:
         run: hpcenergy train --db ci/warehouse.duckdb --out ci/model
       - name: scheduling study
         run: hpcenergy study --db ci/warehouse.duckdb --predictions ci/model/predictions.parquet --out ci/sim
+      - name: publish to Postgres, twice
+        run: |
+          hpcenergy publish --db ci/warehouse.duckdb
+          hpcenergy publish --db ci/warehouse.duckdb
+          test "$(psql "$HPCENERGY_PG" -tAc 'select count(*) from analytics.fct_jobs')" -gt 0
 
   dag:
     # The DAG must import in a real Airflow, not just parse as Python.

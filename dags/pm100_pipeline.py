@@ -5,7 +5,8 @@ pm100_monthly   one run per submission month: load that month's bronze
                 dataset's span with catchup, so Airflow backfills May-Oct 2020
                 in order; clearing a run reloads exactly that month.
 pm100_pipeline  manual: full rebuild of bronze and the warehouse, then the
-                model, the power-cap study and the report figures.
+                model, the power-cap study, the report figures, and (if
+                HPCENERGY_PG is set) the marts published to Postgres.
 
 Airflow runs in its own environment; every task shells out to the project's
 environment ($HPCENERGY_BIN) so the two dependency sets never mix. That is
@@ -97,6 +98,11 @@ with DAG(
         execution_timeout=timedelta(hours=1),
     )
     report = step("report_figures", '"$HPCENERGY_BIN/hpcenergy" report')
+    # exit code 99 marks the task skipped when no Postgres is configured
+    publish = step(
+        "publish_postgres",
+        '[ -n "${HPCENERGY_PG:-}" ] || exit 99\n"$HPCENERGY_BIN/hpcenergy" publish',
+    )
 
-    ingest >> build >> [dbt_docs, train, report]
+    ingest >> build >> [dbt_docs, train, report, publish]
     train >> study

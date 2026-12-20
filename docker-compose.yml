@@ -9,6 +9,7 @@ services:
       - ./docs/img:/app/docs/img
     environment:
       RAW: ${RAW:-data/raw/job_table.parquet}
+      HPCENERGY_PG: ${HPCENERGY_PG:-}
 
   airflow:
     build: {context: ., target: airflow}
@@ -20,3 +21,21 @@ services:
       - ./results:/opt/project/results
       - ./docs/img:/opt/project/docs/img
       - ./dags:/opt/project/dags
+
+  # docker compose --profile dashboard up -d, then publish with
+  # HPCENERGY_PG=postgresql://hpc:hpc@postgres/hpcenergy
+  postgres:
+    image: postgres:16
+    profiles: [dashboard]
+    environment: {POSTGRES_USER: hpc, POSTGRES_PASSWORD: hpc, POSTGRES_DB: hpcenergy}
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+
+  metabase:
+    image: metabase/metabase:latest
+    profiles: [dashboard]
+    ports: ["3000:3000"]
+    depends_on: [postgres]
+
+volumes:
+  pgdata:
