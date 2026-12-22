@@ -30,7 +30,7 @@ def load_jobs(db: Path, predictions: Path, start: str = WINDOW_START,
                -- the 69 traces that missed nodes would make jobs look free
                greatest(j.mean_w_per_node, 300)                as true_w_per_node,
                p.pred_w_per_node, p.pred_p90_w_per_node, p.request_class_w_per_node,
-               p.pred_p90_conformal_w_per_node
+               p.pred_p90_conformal_w_per_node, p.pred_runtime_s, p.recent2_runtime_s
         from fct_jobs j join read_parquet('{predictions}') p using (job_id)
         where j.submit_time >= timestamptz '{start} 00:00:00+00'
           {f"and j.submit_time < timestamptz '{end} 00:00:00+00'" if end else ""}
@@ -52,17 +52,20 @@ def nameplate_w_per_node(db: Path) -> float:
 
 
 def make_jobs(df: pd.DataFrame, estimate_col: str | None, nameplate: float,
-              scale: float = 1.0) -> list[Job]:
+              scale: float = 1.0, plan_col: str | None = None) -> list[Job]:
     est = (np.full(len(df), nameplate) if estimate_col is None
            else df[estimate_col].to_numpy() * scale)
     true = df["true_w_per_node"].to_numpy()
     if estimate_col == "true_w_per_node":
         est = true
+    limit = np.maximum(df["time_limit_s"], df["run_time_s"]).to_numpy(float)
+    plan = limit if plan_col is None else np.clip(df[plan_col].to_numpy(float), 1.0, limit)
     return [
         Job(job_id=int(r.job_id), submit=float(r.submit), run=float(r.run_time_s),
-            limit=float(max(r.time_limit_s, r.run_time_s)), nodes=int(r.nodes),
-            power=float(t * r.nodes), estimate=float(e * r.nodes))
-        for r, t, e in zip(df.itertuples(index=False), true, est, strict=False)
+            limit=float(lim), nodes=int(r.nodes), power=float(t * r.nodes),
+            estimate=float(e * r.nodes), plan=float(pl))
+        for r, t, e, lim, pl in zip(df.itertuples(index=False), true, est, limit, plan,
+                                    strict=False)
     ]
 
 
@@ -74,6 +77,15 @@ ESTIMATORS = {
     "ML p90, conformal": "pred_p90_conformal_w_per_node",
     "oracle (measured)": "true_w_per_node",
 }
+
+
+RUNTIME_PLANS = {
+    "requested limit": None,
+    "mean of last two": "recent2_runtime_s",
+    "ML runtime": "pred_runtime_s",
+    "oracle (actual)": "run_time_s",
+}
+WIDE_NODES = 16
 
 
 def tune_scale(df: pd.DataFrame, nameplate: float, frac: float) -> float:
@@ -120,12 +132,35 @@ def run_study(db: Path, predictions: Path, out: Path) -> pd.DataFrame:
     table = pd.DataFrame(rows)
     out.mkdir(parents=True, exist_ok=True)
     table.to_csv(out / "power_cap_study.csv", index=False)
+    backfill = backfill_study(df, nameplate, peak0)
+    backfill.to_csv(out / "backfill_study.csv", index=False)
+    _plot_backfill(backfill, out)
     (out / "power_cap_study.json").write_text(json.dumps({
         "jobs": len(df), "uncapped_peak_kw": peak0 / 1e3, "nameplate_w_per_node": nameplate,
         "median_scale_by_cap": {str(f): k for f, k in scales.items()},
         "total_nodes": TOTAL_NODES}, indent=2))
     _plot(table, out)
     return table
+
+
+def backfill_study(df: pd.DataFrame, nameplate: float, peak0: float) -> pd.DataFrame:
+    """Same replay, power budgeted with the ML p90, backfill planned with each runtime estimate."""
+    rows = []
+    wide = df["nodes"].to_numpy() >= WIDE_NODES
+    for frac in (None, *CAP_FRACTIONS):
+        cap = frac * peak0 if frac else float("inf")
+        power_col = "pred_p90_w_per_node" if frac else "true_w_per_node"
+        for name, col in RUNTIME_PLANS.items():
+            res = simulate(make_jobs(df, power_col, nameplate, plan_col=col), TOTAL_NODES,
+                           power_cap=cap)
+            m = _metrics(res, cap)
+            w = res.waits()
+            m["mean_wait_wide_min"] = float(w[wide].mean() / 60)
+            m["mean_wait_narrow_min"] = float(w[~wide].mean() / 60)
+            rows.append({"cap_fraction": frac, "runtime_plan": name, **m})
+            print(f"backfill cap {frac or 1:.0%} {name:18s} wait {m['mean_wait_min']:7.1f} min"
+                  f"  wide {m['mean_wait_wide_min']:7.1f}  over cap {m['time_over_cap']:6.2%}")
+    return pd.DataFrame(rows)
 
 
 def _metrics(res, cap: float) -> dict:
@@ -177,3 +212,35 @@ def _plot(table: pd.DataFrame, out: Path) -> None:
                     xytext=(78, 6), fontsize=9, color=text2,
                     arrowprops=dict(arrowstyle="-", color=text2, lw=0.8))
     fig.savefig(out / "power_cap_study.png", dpi=130)
+
+
+def _plot_backfill(table: pd.DataFrame, out: Path) -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    text, text2, grid = "#191919", "#666666", "#e6e6e6"
+    colors = {"requested limit": "#257de0", "mean of last two": "#f47230",
+              "ML runtime": "#00b894", "oracle (actual)": "#ee7fac"}
+    plt.rcParams.update({"font.size": 10, "axes.edgecolor": text2, "xtick.color": text2,
+                         "ytick.color": text2, "axes.labelcolor": text})
+    d = table.assign(cap=table.cap_fraction.fillna(1.0) * 100)
+    fig, axs = plt.subplots(1, 2, figsize=(11, 4.3), constrained_layout=True)
+    for name, c in colors.items():
+        r = d[d.runtime_plan == name].sort_values("cap")
+        for ax, col in zip(axs, ("mean_wait_min", "mean_wait_wide_min"), strict=False):
+            ax.plot(r.cap, r[col], marker="o", color=c, lw=2, ms=5, label=name,
+                    markeredgecolor="white")
+    titles = ("All jobs", f"Jobs with >= {WIDE_NODES} nodes")
+    for ax, t in zip(axs, titles, strict=False):
+        ax.set_xlabel("power cap (% of uncapped peak; 100 = no cap)")
+        ax.set_ylabel("mean wait (min)")
+        ax.set_yscale("log")
+        ax.set_title(t, loc="left", color=text)
+        ax.invert_xaxis()
+        ax.grid(axis="y", color=grid)
+        ax.set_axisbelow(True)
+        for s in ("top", "right"):
+            ax.spines[s].set_visible(False)
+    axs[0].legend(frameon=False, fontsize=9, title="backfill plans with", title_fontsize=9)
+    fig.savefig(out / "backfill_study.png", dpi=130)

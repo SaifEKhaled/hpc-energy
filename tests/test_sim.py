@@ -72,3 +72,29 @@ def test_estimate_above_cap_runs_alone_instead_of_deadlocking():
     res = simulate([job(1, 0, 10, 1, power=150, estimate=150), job(2, 0, 10, 1, power=10)],
                    total_nodes=10, power_cap=100)
     assert all(j.start >= 0 for j in res.jobs)
+
+
+def test_short_plan_lets_a_job_backfill():
+    # 1 holds 3 nodes until t=20 (limit 100), head 2 needs all 4. Job 3 runs
+    # 15 s but asked for 200: planned with its limit it waits for the head,
+    # planned with 15 s it ends before t=100 and backfills
+    def run(plan):
+        jobs = [job(1, 0, 20, 3, limit=100), job(2, 1, 10, 4), job(3, 2, 15, 1, limit=200)]
+        jobs[2].plan = plan
+        return starts(simulate(jobs, total_nodes=4))
+
+    assert run(200.0)[3] == 30
+    s = run(15.0)
+    assert s[3] == 2
+    assert s[2] == 20
+
+
+def test_overrun_falls_back_to_limit():
+    # job 1 is planned at 5 s but runs 30. At t=6 the scheduler must stop
+    # trusting the plan, so the head's reservation moves to the limit (100)
+    # and job 3 (60 s) can backfill
+    jobs = [job(1, 0, 30, 3, limit=100), job(2, 6, 10, 4), job(3, 6, 60, 1, limit=60)]
+    jobs[0].plan = 5.0
+    s = starts(simulate(jobs, total_nodes=4))
+    assert s[3] == 6
+    assert s[2] == 66

@@ -3,7 +3,9 @@
 Replays a real workload through FCFS + EASY backfill with two resources:
 nodes and a facility power cap. The scheduler never sees the truth:
 
-  * it plans with the requested time limit (jobs actually end at run_time),
+  * it plans with a runtime estimate, by default the requested time limit
+    (jobs actually end at run_time); a job that outlives its estimate is
+    assumed to run to its limit,
   * it budgets power with an *estimate* per job (the thing being compared),
 
 while the simulated machine draws each job's *measured* mean power.
@@ -36,7 +38,12 @@ class Job:
     nodes: int
     power: float       # actual power draw, W (whole job)
     estimate: float    # power the scheduler budgets, W (whole job)
+    plan: float | None = None  # runtime the scheduler plans with, s; None = limit
     start: float = -1.0
+
+    def __post_init__(self) -> None:
+        if self.plan is None:
+            self.plan = self.limit
 
 
 @dataclass
@@ -91,6 +98,10 @@ def simulate(jobs: list[Job], total_nodes: int, power_cap: float = float("inf"),
         actual += j.power
         heapq.heappush(running, (now + j.run, j.job_id, j))
 
+    def planned_end(j: Job) -> float:
+        end = j.start + j.plan
+        return end if end > now else j.start + j.limit
+
     def fits(j: Job) -> bool:
         return j.nodes <= free_nodes and budget_used + j.estimate <= power_cap + 1e-6
 
@@ -100,10 +111,10 @@ def simulate(jobs: list[Job], total_nodes: int, power_cap: float = float("inf"),
             start(queue.pop(0))
         if not queue:
             return
-        # EASY: reserve the earliest time the head fits, assuming running jobs
-        # end at start + limit (the only end time the scheduler knows)
+        # EASY: reserve the earliest time the head fits, from the planned end
+        # times of the running jobs
         head = queue[0]
-        ends = sorted((j.start + j.limit, j.nodes, j.estimate) for _, _, j in running)
+        ends = sorted((planned_end(j), j.nodes, j.estimate) for _, _, j in running)
         n, b, shadow = free_nodes, budget_used, float("inf")
         for t_end, nn, ee in ends:
             n += nn
@@ -119,7 +130,7 @@ def simulate(jobs: list[Job], total_nodes: int, power_cap: float = float("inf"),
         while k < len(queue) and k <= bf_depth:
             j = queue[k]
             if fits(j):
-                ends_before_shadow = now + j.limit <= shadow
+                ends_before_shadow = now + j.plan <= shadow
                 fits_beside_head = j.nodes <= spare_nodes and j.estimate <= spare_power + 1e-6
                 if ends_before_shadow or fits_beside_head:
                     queue.pop(k)

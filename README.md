@@ -4,11 +4,12 @@
 
 A data pipeline and analysis of real supercomputer power data: **231,238 jobs and
 65 million 20-second power samples** from CINECA's Marconi100 (the PM100 dataset,
-May to October 2020). The pipeline answers three questions:
+May to October 2020). The pipeline answers four questions:
 
 1. Where does the energy of an HPC machine go?
 2. Can you predict how much power a job will draw *at the moment it is submitted*?
 3. What is that prediction worth to a scheduler running under a power cap?
+4. Does predicting runtime, instead of trusting the requested limit, help backfill?
 
 Python, DuckDB, dbt, LightGBM, Airflow, Postgres, Docker. Everything runs on a
 laptop: the full build over 65M rows takes about 15 seconds.
@@ -23,6 +24,9 @@ laptop: the full build over 65M rows takes about 15 seconds.
 - Power prediction at submission: 115 W MAE vs 155 W for the request-only
   baseline, and a scheduling replay showing a P90 bound cuts queue waits 36x
   vs nameplate budgeting under a 70% power cap.
+- Runtime prediction for backfill: planning with predicted runtimes instead of
+  requested limits cuts mean wait 2.5x under a 60% cap (15.1 h to 6.0 h),
+  wide jobs included.
 - CI runs lint, unit tests, the whole pipeline on synthetic data, the DAG in a
   real Airflow, both Docker images, and the Postgres publish.
 
@@ -30,8 +34,9 @@ laptop: the full build over 65M rows takes about 15 seconds.
 raw parquet (287 MB, nested lists)
   └─ hpcenergy ingest ─────────── bronze: jobs + exploded power samples, partitioned by month
       └─ dbt build ────────────── staging → intermediate → marts, 12 models, 35 tests
-          ├─ hpcenergy train ──── power-per-node model, time-split evaluation vs baselines
-          │   └─ hpcenergy study ─ FCFS + EASY backfill replay under a power cap
+          ├─ hpcenergy train ──── power and runtime models, time-split evaluation vs baselines
+          │   └─ hpcenergy study ─ FCFS + EASY backfill replay under a power cap,
+          │                        planned with limits or with predicted runtimes
           ├─ hpcenergy report ─── figures below
           └─ hpcenergy publish ── marts to Postgres (staging schema, then swap)
   all orchestrated by dags/pm100_pipeline.py (Airflow 3)
@@ -165,6 +170,57 @@ for its whole run, so short spikes above the mean are invisible to the
 "time over cap" number. There is one queue with no priorities or fair-share.
 Backfill looks 100 jobs deep. Only PM100's exclusive jobs are replayed.
 
+## 4. Planning backfill with predicted runtimes
+
+EASY backfill only lets a job jump the queue if it will finish before the head
+job's reservation, and it decides that from requested limits. Users here ask
+for about 9.5x the time they use, so the scheduler sees fewer holes than there
+are. `hpcenergy train` also fits a runtime model (log runtime, L1 loss), with
+three new dbt features: the user's last runtime, the mean of their last two, and
+the mean log runtime of their past jobs with the same shape.
+
+On its own LightGBM did not beat the classic estimate from Tsafrir et al. (2007),
+the mean of the user's last two runtimes. Boosting *from* that estimate (it is the
+initial score, the trees learn the correction) did. Test set, Sep-Oct, all
+88,837 jobs:
+
+| runtime estimate | mean \|log2 error\| | within 2x | MAE |
+|---|---|---|---|
+| requested limit | 8.07 | 11% | 13.2 h |
+| user's mean used fraction x limit | 4.59 | 28% | 1.43 h |
+| mean of the user's last two runtimes | 1.81 | 58% | 1.39 h |
+| **LightGBM from that estimate** | **1.64** | 55% | **1.19 h** |
+
+The simulator then plans backfill with each estimate. A job that runs past its
+estimate is assumed to run to its limit from then on, so a bad guess delays the
+head job's reservation but can't make the scheduler start a job that doesn't fit.
+Power is budgeted with the ML P90 as in section 3.
+
+![backfill study](results/sim/backfill_study.png)
+
+| cap | limit | last two | ML runtime | oracle (actual runtime) |
+|---|---|---|---|---|
+| none | 7.8 min | 6.9 min | 7.0 min | 7.4 min |
+| 70% | 2.3 h | 1.6 h | **1.4 h** | 2.2 h |
+| 60% | 15.1 h | **5.7 h** | 6.0 h | 13.0 h |
+
+Without a cap the queue is short anyway and it hardly matters. Under a cap,
+predicted runtimes cut waits by 1.6x at 70% and 2.5x at 60%. Jobs with 16 or more
+nodes, the ones backfill could starve, wait less too: 15.7 h to 10.6 h at 60%.
+
+The surprise is the oracle: knowing every runtime exactly helps far less than the
+predictions. This is a known effect (Mu'alem and Feitelson 2001, Tsafrir et al.
+2007). The predictions underestimate 47% of jobs, and those jobs backfill earlier
+than they "should", which pushes the schedule towards shortest-job-first. Exact
+runtimes give an accurate but more conservative schedule. Better accuracy isn't
+the goal by itself here.
+
+Total energy predicted entirely at submission (power and runtime both
+predicted) comes out 45% low, 210 vs 381 MWh, because the runtime model predicts
+a median in log space, which is well below the mean for skewed runtimes. That's
+fine for backfill but not for an energy budget, which would need a model of the
+mean. All rows are in [backfill_study.csv](results/sim/backfill_study.csv).
+
 ## What the data tests caught
 
 The dbt tests weren't decoration; they found three real problems.
@@ -247,12 +303,12 @@ plus ruff, the unit tests, and an import check of the DAG in a real Airflow 3.
 ## Layout
 
 ```
-src/hpcenergy/   ingest.py (bronze), model.py, sim.py (scheduler), study.py, report.py,
-                 conformal.py, publish.py (Postgres)
+src/hpcenergy/   ingest.py (bronze), model.py (power), runtime.py, sim.py (scheduler),
+                 study.py, report.py, conformal.py, publish.py (Postgres)
 transform/       dbt project: models/{staging,intermediate,marts}, tests/, macros/
 dags/            Airflow DAG
-tests/           ingestion idempotency, scheduler behaviour
-results/         model metrics and plots, power-cap study table
+tests/           ingestion idempotency, scheduler behaviour, runtime baselines, conformal, publish
+results/         model metrics and plots, power-cap and backfill study tables
 ```
 
 Ingestion is idempotent: each table (or, with `--month`, each partition) is
@@ -295,8 +351,8 @@ DuckDB's own `OVERWRITE` left stale partitions behind. One month takes ~4 s.
 
 ## Next steps
 
-- Predict runtime too (energy = power x time), and use it for backfill instead of
-  the requested limit.
+- A runtime model of the mean (or a quantile tuned for totals), so energy can
+  be budgeted at submission and not only scheduled.
 - Use the per-job power *profile*, not just the mean, in the simulation, to see
   how much headroom spikes really need.
 - Tune the total-power margin on a rolling window instead of one fixed month.
